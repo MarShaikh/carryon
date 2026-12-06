@@ -19,8 +19,8 @@ from __future__ import annotations
 import json
 import pathlib
 
-from . import capture, config
-from .adapters import SETUP_CATEGORIES
+from . import capture, fs
+from .model import SETUP_CATEGORIES
 from .highwater import _load_state, _state_path
 
 KEY = "setup_marks"
@@ -97,7 +97,7 @@ def _write(home, spec: str, entry) -> None:
     state[KEY] = marks
     path = _state_path(home)
     try:
-        config.write_state_file(
+        fs.write_state_file(
             path, json.dumps(state, indent=2, sort_keys=True) + "\n")
     except (OSError, SystemExit) as exc:
         # A warning and never a raise: the mark only feeds `status`, and a

@@ -16,13 +16,14 @@ recurring here: the member itself is a link, an ancestor DIRECTORY of it is a
 link, and the link dangles. The dangling one matters on the residue leg
 specifically - `target.exists()` is False through a broken link, so "existing
 local files win" does not cover it and the write CREATES the file in the
-linked-to repo. external.py already calls a broken link externally owned for
+linked-to repo. fs.py already calls a broken link externally owned for
 exactly that reason.
 
 Every home here is synthetic and every byte in it invented; the "stolen" files
 stand in for whatever a dotfiles repo or an external tree holds.
 """
 
+import dataclasses
 import argparse
 import io
 import json
@@ -35,8 +36,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import (config, external, history, keyring,  # noqa: E402
+from carryon import (config, fs, history, keyring,  # noqa: E402
                      rekey, sync)
+from carryon.model import Config  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 UUID_F = "ffffffff-ffff-4fff-8fff-ffffffffffff"
@@ -153,7 +155,7 @@ def test_a_restored_session_names_the_link_it_deferred_to(tmp_path):
                 "kept.jsonl": b'{"ok":1}\n'}), meta(), home)
 
     assert [t.name for t, _ in report.deferred] == [UUID_A + ".jsonl"]
-    assert report.deferred[0][1].name == "notes.jsonl", \
+    assert pathlib.Path(report.deferred[0][1]).name == "notes.jsonl", \
         "the report names whatever holds the path"
     assert report.members == 1, "the member beside it still landed"
     assert (root / "kept.jsonl").read_bytes() == b'{"ok":1}\n'
@@ -186,9 +188,9 @@ def test_a_conflicts_copy_does_not_write_through_a_symlink(tmp_path):
     nothing at all checking the members. A link one component in is written
     through, and a previous pull's tree is where one would sit."""
     home = build_home(tmp_path)
-    config.state_dir(home).mkdir(parents=True, exist_ok=True)
+    fs.state_dir(home).mkdir(parents=True, exist_ok=True)
     stolen = home / "dotfiles" / "stolen.jsonl"  # dangling on purpose
-    conflicts = config.state_dir(home) / "conflicts" / UUID_A
+    conflicts = fs.state_dir(home) / "conflicts" / UUID_A
     conflicts.mkdir(parents=True)
     (conflicts / "main.jsonl").symlink_to(stolen)
 
@@ -205,7 +207,7 @@ def test_a_conflicts_copy_still_lands_when_nothing_holds_the_path(tmp_path):
     """The control for it: an ordinary conflicts tree is still written, or
     ADR-0002's 'local kept, incoming set aside' quietly sets nothing aside."""
     home = build_home(tmp_path)
-    conflicts = config.state_dir(home) / "conflicts" / UUID_A
+    conflicts = fs.state_dir(home) / "conflicts" / UUID_A
 
     written, _, _, _, _ = sync._extract_tree(
         tar_of({"main.jsonl": b'{"incoming":1}\n'}), conflicts, home, [],
@@ -222,7 +224,7 @@ def test_restored_residue_does_not_write_through_a_dangling_link(tmp_path):
     """The residue leg asks ADR-0002's rule of every local file, and that
     looks like it covers this - but reading the local copy follows the link,
     so a BROKEN one reads as 'nothing here yet' and the write creates the file
-    at the other end. external.py calls a broken link externally owned for
+    at the other end. fs.py calls a broken link externally owned for
     exactly this reason, and the ownership question is asked first."""
     home = build_home(tmp_path)
     stolen = home / "dotfiles" / "MEMORY.md"  # not created: the link dangles
@@ -272,7 +274,7 @@ def test_extract_tree_names_every_link_it_deferred_to(tmp_path):
         root, home, [], deferred=deferred)
 
     assert [t.name for t, _ in deferred] == ["MEMORY.md"]
-    assert deferred[0][1].name == "memory"
+    assert pathlib.Path(deferred[0][1]).name == "memory"
     assert written == 1, "the member beside it still landed"
     assert (root / "AGENTS.md").read_bytes() == b"kept\n"
 
@@ -307,12 +309,12 @@ def test_a_link_into_carryons_own_state_is_deferred_and_the_key_survives(
     which is the same outcome for the key and a survivable one for the pull.
     """
     home = build_home(tmp_path)
-    key = config.state_dir(home) / "master.key"
+    key = fs.state_dir(home) / "master.key"
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text("00112233" * 8 + "\n")
     root = project_root(home)
     root.parent.mkdir(parents=True, exist_ok=True)
-    root.symlink_to(config.state_dir(home))
+    root.symlink_to(fs.state_dir(home))
 
     _, report = history.unpack_session(
         tar_of({"master.key": b"deadbeef\n"}), meta(), home)
@@ -329,13 +331,13 @@ def test_a_member_whose_name_spells_state_is_refused_whole(tmp_path):
     derived the root, which needs the master key. There is no honest reading
     of that, so it refuses rather than deferring."""
     home = build_home(tmp_path)
-    key = config.state_dir(home) / "master.key"
+    key = fs.state_dir(home) / "master.key"
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text("00112233" * 8 + "\n")
 
     with pytest.raises(SystemExit) as exc:
         sync._extract_tree(tar_of({"master.key": b"deadbeef\n"}),
-                           config.state_dir(home), home, [])
+                           fs.state_dir(home), home, [])
 
     assert key.read_text().startswith("00112233")
     assert "carryon" in str(exc.value)
@@ -373,9 +375,9 @@ def pulling_home(tmp_path) -> pathlib.Path:
 
 def link_home(home, dest_spec, machine, master_from) -> None:
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 
@@ -462,7 +464,7 @@ def test_pull_reports_a_deferred_history_in_its_summary(tmp_path, capsys):
 
 
 def test_the_history_leg_asks_the_same_question_as_the_setup_leg(tmp_path):
-    """One rule, not two spellings of one: both legs call external.classify,
+    """One rule, not two spellings of one: both legs call fs.held_by,
     so a link the Setup leg defers to is one the History leg defers to."""
     home = build_home(tmp_path)
     claimed = home / "dotfiles" / "claimed"
@@ -472,9 +474,9 @@ def test_the_history_leg_asks_the_same_question_as_the_setup_leg(tmp_path):
     (root / UUID_A).symlink_to(claimed)
     target = root / UUID_A / "subagents" / "journal.jsonl"
 
-    status, owner = external.classify(target, home)
+    owner = fs.held_by(target, home)
 
-    assert status == external.EXTERNALLY_OWNED
+    assert owner is not None
     _, report = history.unpack_session(
         tar_of({UUID_A + "/subagents/journal.jsonl": b"{}\n"}), meta(), home)
     assert [str(o) for _, o in report.deferred] == [str(owner)]

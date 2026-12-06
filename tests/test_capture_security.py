@@ -27,6 +27,7 @@ being asserted is that those bytes are nowhere in the output, so they must be
 recognisable and must not be a real key.
 """
 
+import dataclasses
 import pathlib
 import sys
 
@@ -35,6 +36,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import build_home_a, files_containing  # noqa: E402
 
 # Invented: stands in for the fallback key ~/.carryon/master.key holds.
@@ -190,8 +192,8 @@ def test_carry_cannot_leave_home_through_a_symlink(tmp_path, entry):
     $HOME and is nowhere near it on disk, so a file from anywhere the user can
     read went into the plaintext Setup."""
     home = link_out_of_home(tmp_path)
-    cfg = config.default_config()
-    cfg["carry"] = [entry]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=[entry])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -205,8 +207,8 @@ def test_carry_cannot_leave_home_through_a_doubled_slash(tmp_path):
     as '~/etc/passwd', which is a silent reinterpretation rather than a
     refusal."""
     home = plain_home(tmp_path)
-    cfg = config.default_config()
-    cfg["carry"] = ["~//etc/passwd"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~//etc/passwd"])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -229,8 +231,8 @@ def test_carry_a_path_no_filesystem_can_spell_is_a_sentence(tmp_path, entry):
     """
     home = plain_home(tmp_path)
     plant_state(home)
-    cfg = config.default_config()
-    cfg["carry"] = [entry]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=[entry])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -253,8 +255,8 @@ def test_carry_a_path_the_os_will_not_look_at_is_a_sentence(tmp_path):
     a word about what it was going to do.
     """
     home = plain_home(tmp_path)
-    cfg = config.default_config()
-    cfg["carry"] = ["~/" + "a" * 6000]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/" + "a" * 6000])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -270,8 +272,8 @@ def test_carry_positive_control_a_link_that_stays_inside_home_carries(
     (home / "dotfiles" / "mytool").mkdir(parents=True)
     (home / "dotfiles" / "mytool" / "conf.json").write_text("{}")
     (home / ".mytool").symlink_to(home / "dotfiles" / "mytool")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/.mytool"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/.mytool"])
 
     adapter = config.user_adapter(cfg, home=home)
 
@@ -287,8 +289,8 @@ def test_carry_positive_control_an_ordinary_relative_entry_is_normalised(
     home = plain_home(tmp_path)
     (home / ".mytool").mkdir()
     (home / ".mytool" / "conf.json").write_text("{}")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/.mytool//./"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/.mytool//./"])
 
     adapter = config.user_adapter(cfg, home=home)
 

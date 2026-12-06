@@ -21,11 +21,11 @@ same defect in each of the places nobody had reviewed:
                        never clears, and a link planted at an item's landing
                        path was followed into another tree.
 
-So there is now ONE function - `config.state_write_path` - that answers "may
+So there is now ONE function - `fs.state_write_path` - that answers "may
 carryon write here, under its own state directory", makes the directories it
 answers for, and hands back a sentence instead of a traceback when something
 that is not a directory is standing in the way. And capture's writes ask
-`external.owner_of` about the tree the user named, which is the same question
+`fs.held_by` about the tree the user named, which is the same question
 the restore leg has always asked about $HOME.
 
 Every home here is synthetic; the "dotfiles repo" is an ordinary directory in
@@ -43,7 +43,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import (capture, config, external, history,  # noqa: E402
+from carryon import (capture, config, fs, history,  # noqa: E402
                      keyring, sync)
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from tests.hostile_archive import (GOOD_SETTINGS, build_home_a,  # noqa: E402
@@ -92,7 +92,7 @@ def test_a_link_at_the_staging_root_is_not_written_through(tmp_path, capsys,
     The staging tree is a whole plaintext Setup - settings, standing
     instructions, slash commands - and the mkdir that made room for it asked
     nobody. ADR-0007 is a rule about every write carryon makes, and this is
-    the same defect config.write_state_bytes was written for, one directory
+    the same defect fs.write_state_bytes was written for, one directory
     over.
 
     The sweep at the end of a clean push is stubbed out, because what is under
@@ -148,7 +148,7 @@ def test_a_refused_setup_is_never_left_in_a_tree_carryon_does_not_own(
 def test_something_that_is_not_a_directory_at_the_staging_root_is_a_sentence(
         shape, tmp_path, capsys):
     """A FileExistsError out of push, after the recovery key has been printed
-    and before any report, is exactly the defect config.write_state_bytes'
+    and before any report, is exactly the defect fs.write_state_bytes'
     docstring claims to have closed: 'exist_ok forgives only for a directory,
     and that was a traceback out of init and out of every pairing'."""
     home, _ = initialised(tmp_path)
@@ -231,7 +231,7 @@ def test_an_ordinary_git_destination_still_clones_and_writes(tmp_path):
 def test_the_state_directory_may_itself_be_a_link_on_every_leg(tmp_path,
                                                                capsys):
     """~/.carryon standing in a synced folder is an arrangement carryon
-    supports by name - config.write_state_bytes says so in as many words: the
+    supports by name - fs.write_state_bytes says so in as many words: the
     directories carryon MAKES are answered for, not where its state directory
     lives. The backup leg drew that line and the conflicts leg beside it drew
     another, walking from $HOME down, so the same user's pull deferred every
@@ -242,13 +242,13 @@ def test_the_state_directory_may_itself_be_a_link_on_every_leg(tmp_path,
     elsewhere.mkdir()
     (home / ".carryon").symlink_to(elsewhere)
 
-    backup = config.state_write_path(home, "backups", "stamp", ".claude",
+    backup = fs.state_write_path(home, "backups", "stamp", ".claude",
                                      "settings.json")
-    conflict = config.state_write_path(home, "conflicts", "uuid",
+    conflict = fs.state_write_path(home, "conflicts", "uuid",
                                        "main.jsonl")
 
-    assert backup[1] is None, backup[1]
-    assert conflict[1] is None, conflict[1]
+    assert not isinstance(backup, fs.Refused), backup
+    assert not isinstance(conflict, fs.Refused), conflict
     assert (elsewhere / "backups" / "stamp" / ".claude").is_dir()
     assert (elsewhere / "conflicts" / "uuid").is_dir()
 
@@ -262,10 +262,11 @@ def test_a_link_at_any_component_carryon_makes_is_refused(tmp_path):
     victim = victim_tree(tmp_path)
     (home / ".carryon" / "conflicts").symlink_to(victim)
 
-    path, why = config.state_write_path(home, "conflicts", "uuid", "main.jsonl")
+    refused = fs.state_write_path(home, "conflicts", "uuid", "main.jsonl")
 
-    assert path is None
-    assert why and "conflicts" in why
+    assert isinstance(refused, fs.Refused)
+    why = refused.why
+    assert "conflicts" in why
     assert not files_under(victim)
 
 
@@ -279,10 +280,11 @@ def test_a_component_under_the_state_directory_is_one_plain_name(part,
     home = tmp_path / "home_s"
     (home / ".carryon").mkdir(parents=True)
 
-    path, why = config.state_write_path(home, "backups", part, "settings.json")
+    refused = fs.state_write_path(home, "backups", part, "settings.json")
 
-    assert path is None
-    assert why and "plain name" in why
+    assert isinstance(refused, fs.Refused)
+    why = refused.why
+    assert "plain name" in why
     assert not [p for p in home.rglob("*") if p.is_file()]
 
 
@@ -294,10 +296,11 @@ def test_a_file_where_a_state_directory_belongs_is_a_sentence(tmp_path):
     (home / ".carryon").mkdir(parents=True)
     (home / ".carryon" / "backups").write_text("not a directory\n")
 
-    path, why = config.state_write_path(home, "backups", "stamp", "x")
+    refused = fs.state_write_path(home, "backups", "stamp", "x")
 
-    assert path is None
-    assert why and "backups" in why
+    assert isinstance(refused, fs.Refused)
+    why = refused.why
+    assert "backups" in why
 
 
 # --- pull's two writes into ~/.carryon ---------------------------------------
@@ -452,7 +455,7 @@ def test_no_function_asks_the_ownership_question_and_then_writes_itself(
     """The shape of the defect, stated directly rather than through a list.
 
     Every instance the last two rounds found looked the same in the syntax
-    tree: one function calls external.owner_of, and a few lines later that
+    tree: one function calls fs.held_by, and a few lines later that
     same function calls something that puts bytes at a path. `history.
     write_member` had it, `capture._write_owned` had it, the Setup restore
     loop had it - and each was allowlisted with the sentence "asked
@@ -461,18 +464,18 @@ def test_no_function_asks_the_ownership_question_and_then_writes_itself(
 
     So the pair is what is forbidden now. A leg may ask the question (a skip
     line needs the owner, and it has to be asked before the union rule reads
-    anything), and a leg may write - through external.write_owned, which asks
+    anything), and a leg may write - through fs.write_owned, which asks
     it again where it counts. What it may not do is both by itself.
     """
     import tests.test_state_chokepoint as chokepoint
 
     asks = {(rel, where) for rel, where, _line, _verb
-            in chokepoint._package_calls({"owner_of"}, set())}
+            in chokepoint._package_calls({"held_by"}, set())}
     writes = {(rel, where) for rel, where, _line, _verb
               in chokepoint._package_writes()}
 
     both = sorted(asks & writes)
-    assert both == [("external.py", "write_owned")], (
+    assert both == [("fs.py", "write_owned")], (
         "a function asks who owns a path and then writes to it itself; the "
         "interval between the two is what this round exists to close: "
         + ", ".join(f"{rel}:{where}()" for rel, where in both))
@@ -490,9 +493,8 @@ def test_external_owner_of_answers_for_any_root_a_caller_names(tmp_path):
     plain = root / "inner" / "plain.md"
     plain.write_text("ours\n")
 
-    assert external.owner_of(root / "inner" / "linked.md", root)[0] == \
-        external.EXTERNALLY_OWNED
-    assert external.owner_of(plain, root)[0] == external.OURS
+    assert fs.held_by(root / "inner" / "linked.md", root) is not None
+    assert fs.held_by(plain, root) is None
 
 
 # --- the writer answers for the name, on the descriptor it writes to ---------
@@ -502,14 +504,14 @@ def test_external_owner_of_answers_for_any_root_a_caller_names(tmp_path):
 # shape of this defect and it is the one the Destination layer already closed
 # for its own tree: "A walk that inspects each component and then opens the
 # whole path answers about the path it saw and opens the path that is there
-# now" (ADR-0009). config.write_state_bytes closed it for ~/.carryon with
+# now" (ADR-0009). fs.write_state_bytes closed it for ~/.carryon with
 # O_NOFOLLOW and an fstat. The two legs that write into $HOME - a Session's
 # members and a Setup's items - and the one that writes into --out were left
 # with Path.write_bytes, which follows a link, follows a second name for the
 # same file, blocks for ever on a named pipe, and truncates before any of that
 # is known.
 #
-# So the question and the write are now one call: external.write_owned. It is
+# So the question and the write are now one call: fs.write_owned. It is
 # asked twice on purpose - the planning ask above it still answers the report
 # line, and this one answers the descriptor - which is the same shape
 # config.read_carryable uses on the read side, where the path answer and the
@@ -529,7 +531,7 @@ def planted(tmp_path):
 def test_the_writer_refuses_a_link_nobody_asked_it_about(tmp_path):
     """The honest statement of the property: it is the WRITE that must refuse.
 
-    Nothing here asks external.owner_of first, because the interval between an
+    Nothing here asks fs.held_by first, because the interval between an
     ask and a write is exactly what an attacker with write access to a project
     directory has - and because a rule that holds only when a caller remembers
     to ask is the rule this round exists to stop relying on.
@@ -537,7 +539,7 @@ def test_the_writer_refuses_a_link_nobody_asked_it_about(tmp_path):
     root, managed, target = planted(tmp_path)
     target.symlink_to(managed)
 
-    why = external.write_owned(target, b"incoming\n", root)
+    why = fs.write_owned(target, b"incoming\n", root)
 
     assert why is not None, "the writer followed a link into another tree"
     assert managed.read_text() == MANAGED
@@ -547,11 +549,11 @@ def test_the_writer_refuses_a_link_nobody_asked_it_about(tmp_path):
 def test_the_writer_refuses_a_second_name_for_the_same_file(tmp_path):
     """A hard link is not a symlink, resolves to itself and answers every
     question a path rule can put; st_nlink on the open descriptor is the tell,
-    and it is the same one config.write_state_bytes already uses."""
+    and it is the same one fs.write_state_bytes already uses."""
     root, managed, target = planted(tmp_path)
     os.link(managed, target)
 
-    why = external.write_owned(target, b"incoming\n", root)
+    why = fs.write_owned(target, b"incoming\n", root)
 
     assert why is not None, "the writer rewrote the file behind a second name"
     assert managed.read_text() == MANAGED
@@ -567,7 +569,7 @@ def test_the_writer_leaves_the_bytes_it_refuses_exactly_as_it_found_them(
     os.link(managed, target)
     before = managed.read_bytes()
 
-    assert external.write_owned(target, b"", root) is not None
+    assert fs.write_owned(target, b"", root) is not None
     assert managed.read_bytes() == before, \
         "the file was truncated by a write the machine then refused"
     assert target.stat().st_size == len(before)
@@ -585,7 +587,7 @@ def test_the_writer_refuses_something_that_is_not_an_ordinary_file(tmp_path):
     os.mkfifo(str(fifo))
 
     with time_limit(what="the writer never came back from the pipe"):
-        why = external.write_owned(fifo, b"incoming\n", root)
+        why = fs.write_owned(fifo, b"incoming\n", root)
 
     assert why is not None
     assert "ordinary file" in why, why
@@ -598,7 +600,7 @@ def test_force_still_writes_through_a_link_the_user_owns(tmp_path):
     root, managed, target = planted(tmp_path)
     target.symlink_to(managed)
 
-    assert external.write_owned(target, b"forced\n", root, force=True) is None
+    assert fs.write_owned(target, b"forced\n", root, policy="force") is None
     assert managed.read_text() == "forced\n"
 
 
@@ -614,8 +616,8 @@ def test_the_writer_sets_the_mode_on_the_file_it_wrote(tmp_path):
     source.chmod(0o755)
     target = root / "runme.sh"
 
-    assert external.write_owned(target, b"#!/bin/sh\n", root,
-                                mode_from=source) is None
+    assert fs.write_owned(target, b"#!/bin/sh\n", root,
+                          mode=source) is None
     assert target.stat().st_mode & 0o777 == 0o755
 
 
@@ -625,16 +627,16 @@ def test_an_ordinary_write_still_lands(tmp_path):
     root.mkdir()
     target = root / "deep" / "member.jsonl"
 
-    assert external.write_owned(target, b"incoming\n", root) is None
+    assert fs.write_owned(target, b"incoming\n", root) is None
     assert target.read_bytes() == b"incoming\n"
-    assert external.write_owned(target, b"longer incoming\n", root) is None
+    assert fs.write_owned(target, b"longer incoming\n", root) is None
     assert target.read_bytes() == b"longer incoming\n"
 
 
 def test_a_named_pipe_where_a_member_lands_does_not_hang_the_pull(tmp_path):
     """The same question through the leg it actually reaches.
 
-    external.owner_of is what the restore leg asks before it reads the local
+    fs.held_by is what the restore leg asks before it reads the local
     copy for ADR-0002's union rule, and it answered 'ours' about a fifo - so
     the read hung before the write was ever reached. CONTEXT.md already calls
     'a path this machine will not answer about' externally owned; this is that
@@ -649,10 +651,10 @@ def test_a_named_pipe_where_a_member_lands_does_not_hang_the_pull(tmp_path):
     fifo = project / "member.jsonl"
     os.mkfifo(str(fifo))
 
-    status, owner = external.owner_of(fifo, home)
-    assert status == external.EXTERNALLY_OWNED, \
+    owner = fs.held_by(fifo, home)
+    assert owner is not None, \
         "a named pipe where a Transcript belongs was carryon's to write"
-    assert "ordinary file" in str(owner), owner
+    assert "ordinary file" in owner, owner
 
     with time_limit(what="reading the local copy of a member never returned"):
         # Asked directly, because the guard above is the caller's and a
@@ -661,6 +663,6 @@ def test_a_named_pipe_where_a_member_lands_does_not_hang_the_pull(tmp_path):
         # ANSWERS - the failure here was never a wrong verdict, it was no
         # verdict, for ever.
         history.member_verdict(fifo, b"incoming", home)
-        assert external.write_owned(fifo, b"incoming", home) is not None
+        assert fs.write_owned(fifo, b"incoming", home) is not None
     assert stat.S_ISFIFO(fifo.lstat().st_mode), \
         "the pipe was replaced rather than deferred to"

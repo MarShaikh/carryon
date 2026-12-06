@@ -26,7 +26,7 @@ config.read_carryable (`_member_bytes`), which asks it again on the descriptor
 it opens.
 
 Nor does it own what a member may be written OVER. Who holds a landing path is
-external.owner_of, and putting bytes there is external.write_owned - one
+fs.held_by, and putting bytes there is fs.write_owned - one
 function that asks and writes, because the ask this module used to make and
 the `Path.write_bytes` two lines below it were separated by a syscall, which
 on a project directory anybody with an account can write to is not a small
@@ -47,12 +47,12 @@ import pathlib
 import re
 import stat
 
-from . import archive, config, external, rekey, secrets
+from . import fs, archive, config, rekey, secrets
 
 
 # --- writing a member of a restored Session ----------------------------------
 #
-# Who owns the path is external.owner_of, which used to live here. It moved
+# Who owns the path is fs.held_by, which used to live here. It moved
 # because the question is not the History engine's: the Setup leg asks it, the
 # conflicts directory asks it, and a write into ~/.carryon needs it from
 # config.py, which cannot import this module at all - so those writes grew a
@@ -62,7 +62,7 @@ from . import archive, config, external, rekey, secrets
 # `write_member` lived here too, and was two syscalls with no question in
 # them: a mkdir and a Path.write_bytes, guarded so a directory standing where
 # a Transcript lands became a report line rather than a traceback. That is
-# still true and it is now external.write_owned's, along with the question the
+# still true and it is now fs.write_owned's, along with the question the
 # caller used to ask a syscall earlier - the ownership answer and the write
 # are one call, because the interval between them is a project directory
 # anybody with an account can write to.
@@ -932,7 +932,7 @@ def unpack_session(tar_bytes: bytes, session_meta: dict, home, maps=(),
     a user to hunt for it.
     """
     # Every other use of `home` here takes a str as happily as a Path;
-    # external.classify walks it component by component and does not.
+    # fs.held_by walks it component by component and does not.
     home = pathlib.Path(home)
     agent = session_meta.get("agent", "")
     adapter, item = _chats_item(agent, adapters)
@@ -971,8 +971,8 @@ def unpack_session(tar_bytes: bytes, session_meta: dict, home, maps=(),
         # `continue` below: this is what the incoming tree HELD, which is
         # a different question from what it managed to lay down.
         member_names.append(member_name)
-        status, owner = external.owner_of(target, home)
-        if status == external.EXTERNALLY_OWNED:
+        owner = fs.held_by(target, home)
+        if owner is not None:
             deferred.append((target, owner))
             continue
         # The union rule (ADR-0002), asked of the canonical bytes the tar
@@ -1010,8 +1010,8 @@ def unpack_session(tar_bytes: bytes, session_meta: dict, home, maps=(),
         if not apply:
             continue
         # The ownership answer above decided the report line; this one is
-        # about the descriptor the bytes actually go to (external.py).
-        why = external.write_owned(target, out, home)
+        # about the descriptor the bytes actually go to (fs.py).
+        why = fs.write_owned(target, out, home)
         if why is not None:
             refused.append((target, why))
             continue
@@ -1103,7 +1103,7 @@ def member_verdict(target, incoming: bytes, home) -> str:
 
     The open carries the same two flags every other read in this package does.
     O_NOFOLLOW because a link here is somebody else's file - the caller has
-    already asked external.owner_of, and a rule closed only where somebody
+    already asked fs.held_by, and a rule closed only where somebody
     asked first is the rule this round exists to stop relying on - and
     O_NONBLOCK because a named pipe answers open() by waiting for the other
     end, which was a pull that hung for ever on a `mkfifo` anyone with write

@@ -160,7 +160,7 @@ def home_forms(home) -> list:
     RuntimeError on 3.9 and the unresolved path on 3.13 - and this sits on
     the hot path of every re-key in both directions, so on one runner an
     unresolvable $HOME was a traceback out of push and out of pull.
-    external.owner_of says the same sentence about the same call.
+    fs.held_by says the same sentence about the same call.
     """
     forms = []
     try:

@@ -117,7 +117,9 @@ import shutil
 import stat
 import subprocess
 
-from .base import LocalTreeDestination, printable, report_skipped
+from .. import fs
+from ..text import printable
+from .base import LocalTreeDestination, report_skipped
 
 AUTHOR = "carryon"
 AUTHOR_EMAIL = "carryon@localhost"
@@ -219,18 +221,16 @@ class GitDestination(LocalTreeDestination):
         whole Archive to the user's dotfiles remote, with `clean` deleting an
         untracked file in that tree on the way past.
 
-        config.state_write_path is the one function that answers this, for
+        fs.state_write_path is the one function that answers this, for
         this and for the three other places carryon makes a directory under
         its own state. Imported here rather than at the top because
         config.py imports this package for `printable`, and a module-level
         import in both directions is a cycle - the same deferred import
         history.py makes of the adapter registry, and for the same reason.
         """
-        from .. import config
-        _room, why = config.state_write_path(self.home, "git", self.slug,
-                                             directory=True)
-        if why is not None:
-            raise SystemExit(f"{self.describe()}: {why}")
+        room = fs.state_write_path(self.home, "git", self.slug, directory=True)
+        if isinstance(room, fs.Refused):
+            raise SystemExit(f"{self.describe()}: {room.why}")
 
     def _cloned(self) -> bool:
         """Whether git's own state is already in the clone directory.
@@ -268,12 +268,10 @@ class GitDestination(LocalTreeDestination):
         ~/.carryon and the rule about what carryon may write there is one
         function, not five careful call sites.
         """
-        from .. import config
-        path, why = config.state_write_path(
-            self.home, "git", self.slug, ".git", "info", "attributes")
-        if why is not None:
-            raise SystemExit(f"{self.describe()}: {why}")
-        config.write_state_file(path, CLONE_ATTRIBUTES)
+        path = fs.state_write_path(self.home, "git", self.slug, ".git", "info", "attributes")
+        if isinstance(path, fs.Refused):
+            raise SystemExit(f"{self.describe()}: {path.why}")
+        fs.write_state_file(path, CLONE_ATTRIBUTES)
 
     @property
     def root(self) -> pathlib.Path:

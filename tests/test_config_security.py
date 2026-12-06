@@ -30,6 +30,7 @@ the weaker spelling reachable on the capture leg while the restore leg already
 folded. Every home here is synthetic; the "master.key" is invented bytes.
 """
 
+import dataclasses
 import io
 import json
 import pathlib
@@ -41,7 +42,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, config, history, rekey, sync  # noqa: E402
-from carryon.adapters import CONFIG  # noqa: E402
+from carryon.model import Config, CONFIG  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     GOOD_COMMAND, GOOD_SETTINGS, SETUP_CATEGORIES, archive_plaintext_containing,
     author_setup, build_home_a, build_home_b, file_keyring, files_containing,
@@ -80,8 +81,8 @@ def test_capture_refuses_a_case_variant_of_carryon_state(tmp_path):
     costs nothing, and assuming the filesystem does not fold costs the key."""
     home = build_home(tmp_path)
     plant_state(home)
-    cfg = config.default_config()
-    cfg["carry"] = ["~/.Carryon/master.key"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/.Carryon/master.key"])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -98,8 +99,8 @@ def test_capture_refuses_a_symlink_that_resolves_into_carryon_state(tmp_path):
     home = build_home(tmp_path)
     plant_state(home)
     (home / "vault").symlink_to(home / ".carryon")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/vault/master.key"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/vault/master.key"])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -112,8 +113,8 @@ def test_capture_refuses_a_symlinked_directory_into_carryon_state(tmp_path):
     home = build_home(tmp_path)
     plant_state(home)
     (home / "vault").symlink_to(home / ".carryon")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/vault"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/vault"])
 
     with pytest.raises(SystemExit):
         config.user_adapter(cfg, home=home)
@@ -144,7 +145,7 @@ def test_capture_refuses_a_link_one_component_inside_a_handpicked_tree(
     (home / ".mytool" / "conf.json").write_text("{}")
     (home / ".mytool" / "notes.md").symlink_to(key_file)
     cfg = config.load(home)
-    cfg["carry"] = ["~/.mytool"]
+    cfg = dataclasses.replace(cfg, carry=["~/.mytool"])
     config.save(cfg, home)
     capsys.readouterr()
 
@@ -207,8 +208,8 @@ def test_carry_cannot_leave_home_through_a_doubled_slash(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "loot.txt").write_text("not under $HOME\n")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/" + str(outside / "loot.txt")]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/" + str(outside / "loot.txt")])
 
     with pytest.raises(SystemExit) as exc:
         config.user_adapter(cfg, home=home)
@@ -224,8 +225,8 @@ def test_carry_a_path_no_filesystem_can_spell_is_a_refusal(tmp_path,
     command rather than a sentence."""
     home = build_home(tmp_path)
     plant_state(home)
-    cfg = config.default_config()
-    cfg["carry"] = [spelling]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=[spelling])
 
     with pytest.raises(SystemExit):
         config.user_adapter(cfg, home=home)
@@ -238,8 +239,8 @@ def test_capture_positive_control_an_ordinary_path_still_carries(tmp_path):
     plant_state(home)
     (home / ".mytool").mkdir()
     (home / ".mytool" / "conf.json").write_text("{}")
-    cfg = config.default_config()
-    cfg["carry"] = ["~/.mytool"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/.mytool"])
 
     adapter = config.user_adapter(cfg, home=home)
     assert [i.src for i in adapter.items] == [".mytool"]
@@ -500,8 +501,8 @@ def test_both_legs_consult_the_one_shared_rule(tmp_path, paired):
     (home / "vault").symlink_to(home / ".carryon")
 
     # capture leg
-    cfg = config.default_config()
-    cfg["carry"] = ["~/vault/master.key"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, carry=["~/vault/master.key"])
     with pytest.raises(SystemExit):
         config.user_adapter(cfg, home=home)
 
@@ -560,8 +561,8 @@ def test_the_config_is_never_written_through_a_link(tmp_path):
     elsewhere.parent.mkdir()
     elsewhere.write_text('{"someone": "else"}\n')
     (home / ".carryon" / "config.json").symlink_to(elsewhere)
-    cfg = config.default_config()
-    cfg["destination"] = str(tmp_path / "archive")
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=str(tmp_path / "archive"))
 
     with pytest.raises(SystemExit) as exc:
         config.save(cfg, home)
@@ -575,14 +576,14 @@ def test_carryons_own_config_is_still_rewritten_in_place(tmp_path):
     """The ordinary case the refusal must not break: `carryon init` run twice,
     over a config carryon itself wrote."""
     home = build_home(tmp_path)
-    cfg = config.default_config()
-    cfg["destination"] = str(tmp_path / "archive")
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=str(tmp_path / "archive"))
     config.save(cfg, home)
-    cfg["machine"] = "renamed"
+    cfg = dataclasses.replace(cfg, machine="renamed")
 
     config.save(cfg, home)
 
-    assert config.load(home)["machine"] == "renamed"
+    assert config.load(home).machine == "renamed"
 
 
 def test_a_state_directory_that_is_a_file_is_a_sentence_not_a_traceback(
@@ -593,8 +594,8 @@ def test_a_state_directory_that_is_a_file_is_a_sentence_not_a_traceback(
     only for a directory, straight out of `carryon init`."""
     home = build_home(tmp_path)
     (home / ".carryon").write_text("not a directory\n")
-    cfg = config.default_config()
-    cfg["destination"] = str(tmp_path / "archive")
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=str(tmp_path / "archive"))
 
     with pytest.raises(SystemExit) as exc:
         config.save(cfg, home)

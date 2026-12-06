@@ -14,6 +14,7 @@ config.json and state.json exactly as they were before the run.
 Every home is a temp dir, and the keychain is forced to the fallback file.
 """
 
+import dataclasses
 import argparse
 import pathlib
 import re
@@ -23,7 +24,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import fs  # noqa: E402
 from carryon import archive, cli, config, crypto, destinations  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon import keyring, prompting, sync  # noqa: E402
 
 RECOVERY_KEY = re.compile(r"[A-Z2-7]{4}(?:-[A-Z2-7]{4}){7}")
@@ -85,7 +88,7 @@ def snapshot(home):
     """Everything a recovery could store, as it stands."""
     def bytes_of(path):
         return path.read_bytes() if path.exists() else None
-    return (bytes_of(config.config_path(home)),
+    return (bytes_of(fs.config_path(home)),
             bytes_of(sync._state_path(home)),
             bytes_of(keyring._fallback_path(home)))
 
@@ -159,7 +162,7 @@ def test_the_right_key_opens_the_archive_and_is_kept(
 
     assert keyring.fetch_master(home=home) == master
     cfg = config.load(home)
-    assert cfg["destination"] == spec and cfg["machine"] == "machine-b"
+    assert cfg.destination == spec and cfg.machine == "machine-b"
     assert sync._seen_revision(home, spec) == 3, \
         "the revision of the Index that proved the key is this machine's mark"
     assert "recovered" in out and "machine-b" in out
@@ -207,7 +210,7 @@ def test_the_key_is_asked_before_the_destination(tmp_path, monkeypatch,
     assert sync.init(ns(recover=True, machine="machine-b"), home) == 0
 
     assert "recovery key" in prompts[0].lower(), prompts
-    assert config.load(home)["destination"] == spec
+    assert config.load(home).destination == spec
     assert keyring.fetch_master(home=home) == master
 
 
@@ -309,12 +312,12 @@ def test_a_failed_probe_says_nothing_was_stored_not_a_pairing_code(
 def kept_config(home, spec, machine="laptop-name"):
     """The config a machine keeps after its keychain entry is gone, with a
     handpick in it that a fresh config would not have."""
-    cfg = config.default_config()
-    cfg["destination"] = spec
-    cfg["machine"] = machine
-    cfg["excludes"] = ["skills/private-*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
+    cfg = dataclasses.replace(cfg, excludes=["skills/private-*"])
     config.save(cfg, home)
-    return config.config_path(home).read_bytes()
+    return fs.config_path(home).read_bytes()
 
 
 def test_an_existing_config_is_used_and_left_byte_for_byte(
@@ -323,18 +326,16 @@ def test_an_existing_config_is_used_and_left_byte_for_byte(
     home = bare_home(tmp_path)
     original = kept_config(home, spec)
     # A hostname no machine name may be: the kept config's name wins.
-    monkeypatch.setattr(config, "default_config",
-                        lambda _real=config.default_config:
-                            dict(_real(), machine="bad/name"))
+    monkeypatch.setattr("socket.gethostname", lambda: "bad/name")
     a_terminal(monkeypatch, key)
 
     assert sync.init(ns(recover=True), home) == 0
     out = capsys.readouterr().out
 
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == master
     assert "laptop-name" in out
-    assert "kept" in out and str(config.config_path(home)) in out
+    assert "kept" in out and str(fs.config_path(home)) in out
 
 
 def test_a_dest_that_disagrees_with_the_config_is_refused(
@@ -377,7 +378,7 @@ def test_agreeing_flags_are_fine(tmp_path, monkeypatch, capsys):
 
     assert sync.init(ns(recover=True, dest=spec, machine="laptop-name"),
                      home) == 0
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == master
 
 
@@ -525,7 +526,7 @@ def test_a_dest_spelt_differently_but_naming_the_same_place_agrees(
 
     assert sync.init(ns(recover=True, dest=str(tmp_path / "archive")),
                      home) == 0
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == master
 
 
@@ -535,7 +536,7 @@ def test_a_config_that_will_not_load_says_to_fix_or_remove_it(
     which under --recover reaches the same load and refuses again."""
     _, spec, _ = founded_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
-    path = config.config_path(home)
+    path = fs.config_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"version": 1, "destination": "%s", "machine": "a/b", '
                     '"excludes": [], "carry": []}\n' % spec)
@@ -632,18 +633,18 @@ def test_handpicks_in_a_config_with_no_destination_survive(
     handpicking, and writing a fresh one over it dropped that silently."""
     key, spec, _ = founded_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
-    cfg = config.default_config()
-    cfg["machine"] = "chosen-name"
-    cfg["excludes"] = [".cursor/*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, machine="chosen-name")
+    cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
     a_terminal(monkeypatch, key)
 
     assert sync.init(ns(recover=True, dest=spec), home) == 0
 
     after = config.load(home)
-    assert after["destination"] == spec
-    assert after["excludes"] == [".cursor/*"]
-    assert after["machine"] == "chosen-name"
+    assert after.destination == spec
+    assert after.excludes == (".cursor/*",)
+    assert after.machine == "chosen-name"
 
 
 def test_recover_says_once_per_command_that_state_is_unreadable(

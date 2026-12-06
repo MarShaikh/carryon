@@ -12,6 +12,7 @@ vouched side drops it" or "the handpicked side keeps it", and the two must
 never be answered by the same code path.
 """
 
+import dataclasses
 import json
 import pathlib
 import sys
@@ -21,6 +22,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, config, development, layout, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 
 # The jwt.io example token: {"alg":"HS256"} over {"sub":"1234567890"}, the most
@@ -57,8 +59,8 @@ def run(home, out, **kw):
 def with_config(home, **cfg_kw):
     """Capture through the EFFECTIVE registry - excludes applied, handpicked
     paths added - which is the registry push and capture both read."""
-    cfg = config.default_config()
-    cfg.update(cfg_kw)
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, **cfg_kw)
     return sync._swapped_registry(sync._effective_adapters(cfg, home))
 
 

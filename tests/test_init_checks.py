@@ -271,7 +271,7 @@ def test_init_refuses_an_archive_that_already_exists(tmp_path, capsys):
         "a second master key was minted over an Archive that already existed"
     assert not re.search(RECOVERY_KEY, capsys.readouterr().out), \
         "a second recovery key was printed"
-    assert config.load(home_b)["destination"] == "", \
+    assert config.load(home_b).destination == "", \
         "a refused init wrote a config"
 
 
@@ -302,7 +302,7 @@ def test_init_probes_before_it_mints_a_key(tmp_path, monkeypatch):
 
     assert "probe" in str(exc.value)
     assert keyring.fetch_master(home=home) is None
-    assert config.load(home)["destination"] == ""
+    assert config.load(home).destination == ""
 
 
 def test_a_join_refused_by_the_probe_says_the_code_was_not_spent(

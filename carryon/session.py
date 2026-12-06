@@ -32,9 +32,9 @@ import hashlib
 import pathlib
 from typing import NamedTuple
 
-from . import archive, config, external, history
+from . import fs, archive, config, history
 from . import bases as bases_mod
-from .destinations.base import printable
+from .text import printable
 from .setup_in import _backed_up
 
 
@@ -440,7 +440,7 @@ def _extract_tree(tar_bytes, root, home, maps,
     Where that walk STARTS is `into_state`'s second job, and the two answers
     used to be one directory apart and different. A member landing under
     ~/.carryon is judged from ~/.carryon down, the way the Setup backup is
-    and for the reason config.write_state_bytes gives: the state directory
+    and for the reason fs.write_state_bytes gives: the state directory
     itself may be a link into a synced folder, and refusing that would be a
     rule about where carryon is installed rather than about who owns the file
     being written. This leg walked from $HOME instead, so the same user's
@@ -462,13 +462,13 @@ def _extract_tree(tar_bytes, root, home, maps,
     """
     written = kept = near = bare = non_utf8 = 0
     root = pathlib.Path(root)
-    # As in unpack_session: external.classify walks the home component by
+    # As in unpack_session: fs.held_by walks the home component by
     # component, where everything else here takes a str just as happily.
     home = pathlib.Path(home)
     # The boundary the ownership walk starts from, which is the caller's
-    # rather than a constant (external.owner_of): ~/.carryon for the copy
+    # rather than a constant (fs.held_by): ~/.carryon for the copy
     # kept aside, $HOME for everything laid down in an agent's own tree.
-    owned_from = config.state_dir(home) if into_state else home
+    owned_from = fs.state_dir(home) if into_state else home
     for member_name, data in archive.tar_members(tar_bytes, what):
         if only is not None and member_name not in only:
             continue
@@ -483,8 +483,8 @@ def _extract_tree(tar_bytes, root, home, maps,
         # Before the union rule, not after: a link that already claims the
         # path is deference by name (ADR-0007), where 'kept' is the union
         # rule's own word and says nothing about who owns the file.
-        status, owner = external.owner_of(target, owned_from)
-        if status == external.EXTERNALLY_OWNED:
+        owner = fs.held_by(target, owned_from)
+        if owner is not None:
             if deferred is not None:
                 deferred.append((target, owner))
             continue
@@ -539,8 +539,8 @@ def _extract_tree(tar_bytes, root, home, maps,
         out, m_near, m_bare, m_non = _expand_member(member_name, data,
                                                     home, maps)
         # Asked again where the bytes go, on the descriptor rather than on the
-        # name (external.write_owned): the answer above is a syscall old.
-        why = external.write_owned(target, out, owned_from)
+        # name (fs.write_owned): the answer above is a syscall old.
+        why = fs.write_owned(target, out, owned_from)
         if why is not None:
             if refused is not None:
                 refused.append((target, why))

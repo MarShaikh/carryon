@@ -23,10 +23,10 @@ answer and every leg reaching it:
                   carryon goes on using by name without noticing, and the one
                   rule a hard link cannot defeat switched off in silence.
   the write side  the same enumeration in the other direction. The eighth
-                  round collapsed it: `external.write_owned` is the one
+                  round collapsed it: `fs.write_owned` is the one
                   function that puts content at a path carryon does not own,
                   and it asks and writes in one call, so the entries that
-                  used to read "external.owner_of, asked immediately above
+                  used to read "fs.held_by, asked immediately above
                   the call" are gone rather than re-approved. What is left
                   writes into an Archive or into a directory this process
                   just made.
@@ -50,6 +50,7 @@ asserted is that those bytes are nowhere in what left the machine, so they
 must be recognisable and must not be anybody's real key.
 """
 
+import dataclasses
 import ast
 import gzip
 import json
@@ -64,6 +65,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, config, history, keyring, rekey, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
     archive_plaintext_containing, build_home_a, files_containing, link_home,
     ns)
@@ -102,8 +104,8 @@ def plant_state(home) -> pathlib.Path:
 
 
 def write_config(home, **kw) -> None:
-    cfg = config.default_config()
-    cfg.update(kw)
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, **kw)
     config.save(cfg, home)
 
 
@@ -365,7 +367,7 @@ def test_push_names_the_withheld_hard_link_and_still_pushes(tmp_path, capsys):
     # linking the genuine article is the only way to be sure nothing about
     # the plant is special. It is hard-linked AFTER init, because writing
     # ~/.carryon/master.key through a second name is the mirror-image refusal
-    # config.write_state_bytes exists for.
+    # fs.write_state_bytes exists for.
     key = home / ".carryon" / "master.key"
     secret = key.read_text().strip()
     os.link(key, project_root(home) / UUID_A / "notes.md")
@@ -817,12 +819,12 @@ ALLOWED_READS = {
         "the gate itself - it asks, then reads", ("open",)),
     ("lock.py", "_open"): (
         "the Archive lock's O_NOFOLLOW open under ~/.carryon, made through "
-        "config.state_write_path; it is flocked and never read",
+        "fs.state_write_path; it is flocked and never read",
         ("open",)),
-    ("external.py", "write_owned"): (
+    ("fs.py", "_open_leaf"): (
         "the write chokepoint's O_NOFOLLOW open, which reads nothing",
         ("open",)),
-    ("config.py", "read_state_bytes"): (
+    ("fs.py", "read_state_bytes"): (
         "the state gate - it settles the type, then reads. The entries this "
         "replaced were ('config.py', 'load'), ('sync.py', '_load_state') and "
         "('keyring.py', 'fetch_master'), each excused as 'carryon's own "
@@ -904,18 +906,18 @@ def test_no_content_read_bypasses_the_gate():
 # claim in one table: there is now exactly ONE function in this package that
 # puts content at a path carryon does not own, and it both asks and writes.
 #
-# The seventh round left four chokepoints that ANSWERED - external.owner_of,
-# config.state_write_path, config.write_state_bytes, the Destination base -
+# The seventh round left four chokepoints that ANSWERED - fs.held_by,
+# fs.state_write_path, fs.write_state_bytes, the Destination base -
 # and five call sites that then wrote with Path.write_bytes a syscall later.
-# Every entry that used to sit here saying "external.owner_of, asked
+# Every entry that used to sit here saying "fs.held_by, asked
 # immediately above the call" was that gap written down and approved:
 # `history.write_member`, `capture._write_owned`, `sync._restore_setup_item`.
-# They are gone rather than re-argued, and `config.write_state_bytes` is the
+# They are gone rather than re-argued, and `fs.write_state_bytes` is the
 # state leg's framing of the same call rather than a second implementation of
 # it. What is left writes into an Archive, into a directory this process just
 # minted, or is the chokepoint itself.
 ALLOWED_WRITES = {
-    ("external.py", "write_owned"): (
+    ("fs.py", "write_owned"): (
         "the write chokepoint itself - it asks owner_of about the ancestors, "
         "opens the leaf O_NOFOLLOW, and answers for the descriptor before it "
         "truncates anything", ("write",)),
@@ -982,7 +984,7 @@ def test_no_content_write_bypasses_an_ownership_question():
     stray = _bypasses(_package_writes(), ALLOWED_WRITES)
     assert not stray, (
         "content is written without an ownership question. Route it through "
-        "external.owner_of, config.state_write_path, config.write_state_bytes "
+        "fs.held_by, fs.state_write_path, fs.write_state_bytes "
         "or the Destination base class, or add it to ALLOWED_WRITES with the "
         "reason it needs none:\n  " + "\n  ".join(stray))
 
@@ -994,7 +996,7 @@ def test_no_content_write_bypasses_an_ownership_question():
 # construction, and a leg that lengthens it has either built `--mirror` or
 # reintroduced the sweep that took a machine's own workflow journals with it.
 ALLOWED_REMOVALS = {
-    ("external.py", "_leaf_refusal"): (
+    ("fs.py", "_leaf_refusal"): (
         "the write chokepoint's own truncate, which happens AFTER both "
         "answers - what it refuses it has not shortened", ("os.ftruncate",)),
     ("crypto.py", "_run"): (
@@ -1007,7 +1009,7 @@ ALLOWED_REMOVALS = {
         "side of a mirror, never a local file", ("os.unlink", "os.unlink")),
     ("destinations/git_repo.py", "_sync"): (
         "carryon's own clone under ~/.carryon/git, which "
-        "config.state_write_path answered for. Twice, because the clone is "
+        "fs.state_write_path answered for. Twice, because the clone is "
         "now made with --no-checkout and the checkout happens at the reset - "
         "so a name the checkout refuses fails one call later than it used to, "
         "and the sweep that stops a half-clone being taken for a stale one "
@@ -1220,9 +1222,9 @@ def test_an_ordinary_setup_backup_still_works(tmp_path, capsys):
 def test_a_link_above_the_backup_directory_is_not_written_through(tmp_path,
                                                                   capsys):
     """`~/.carryon/backups -> ~/dotfiles`: the backup copy consulted neither
-    external.classify nor config.write_state_file, so user Setup content was
+    fs.held_by nor fs.write_state_file, so user Setup content was
     written into a tree carryon does not own. ~/.carryon itself may be a link
-    into a synced folder (config.write_state_file says so) - the walk starts
+    into a synced folder (fs.write_state_file says so) - the walk starts
     at the state directory, so it is the components carryon makes that are
     answered for."""
     _, home_b = setup_archive(tmp_path)

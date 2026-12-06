@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import pathlib
 
-from . import archive, config
+from . import archive, fs
 
 
 # --- the Archive's revision, as this machine has seen it ---------------------
@@ -83,7 +83,7 @@ def _load_state(home) -> dict:
     weaker.
 
     Which of those two it is, this function no longer decides for itself.
-    `config.read_state_json` is the one place carryon's own files turn into
+    `fs.read_state_json` is the one place carryon's own files turn into
     documents, and this leg had its own spelling of that read for one reason -
     the file is carryon's own rather than a user's - which is the same reason
     the Destination layer was trusted before ADR-0009 and is no better here.
@@ -101,12 +101,12 @@ def _load_state(home) -> dict:
     more and must never become a way to stop a machine working.
     """
     path = _state_path(home)
-    state = config.read_state_json(path)
-    if state.absent:
+    state = fs.read_state_json(path)
+    if state is None:
         return {}  # nothing seen yet, and nothing wrong with that
-    if state.why is not None:
+    if isinstance(state, fs.Refused):
         return _no_state(path, state.why)
-    return state.value
+    return state
 
 
 def _seen_revision(home, spec: str) -> int:
@@ -148,7 +148,7 @@ def _record_revision(home, spec: str, revision: int) -> None:
         # The third file in ~/.carryon and the third plain write, refused
         # through a link like the two beside it (ADR-0007): a mark written
         # into somebody's dotfiles repo is a mark this machine does not have.
-        config.write_state_file(
+        fs.write_state_file(
             path, json.dumps(state, indent=2, sort_keys=True) + "\n")
     except (OSError, SystemExit) as exc:
         # SystemExit as well as OSError, and it stays a warning either way:

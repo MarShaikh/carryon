@@ -109,7 +109,7 @@ def test_one_candidate_is_offered_not_taken(tmp_path, monkeypatch, capsys):
 
     assert prompts, "the lone candidate was taken without a question"
     assert "Dropbox" in out
-    assert config.load(home)["destination"] == "~/Dropbox"
+    assert config.load(home).destination == "~/Dropbox"
     assert keyring.fetch_master(home=home) is not None
     assert re.search(RECOVERY_KEY, out)
 
@@ -130,7 +130,7 @@ def test_without_a_terminal_one_candidate_is_a_listing_and_an_exit(
     assert "--dest" in message and "Dropbox" in message
     assert keyring.fetch_master(home=home) is None, \
         "a listing that also minted a key decided after all"
-    assert config.load(home)["destination"] == ""
+    assert config.load(home).destination == ""
 
 
 def test_a_typed_spec_reaches_init_like_a_dest_argument(tmp_path, monkeypatch,
@@ -146,7 +146,7 @@ def test_a_typed_spec_reaches_init_like_a_dest_argument(tmp_path, monkeypatch,
 
     assert sync.init(ns(machine="laptop"), home) == 0
 
-    assert config.load(home)["destination"] == str(dest)
+    assert config.load(home).destination == str(dest)
     assert "write, read and delete" in capsys.readouterr().out
 
 
@@ -161,7 +161,7 @@ def test_a_typed_spec_with_a_nul_is_refused_at_the_question(tmp_path,
 
     assert sync.init(ns(machine="laptop"), home) == 0, \
         "the re-ask after the refusal did not continue the dialogue"
-    assert config.load(home)["destination"] == str(tmp_path / "archive")
+    assert config.load(home).destination == str(tmp_path / "archive")
 
 
 def test_cancelling_the_dialogue_costs_nothing(tmp_path, monkeypatch):
@@ -175,7 +175,7 @@ def test_cancelling_the_dialogue_costs_nothing(tmp_path, monkeypatch):
 
     assert "cancelled" in str(exc.value)
     assert keyring.fetch_master(home=home) is None
-    assert config.load(home)["destination"] == ""
+    assert config.load(home).destination == ""
 
 
 # --- the provider flow ---------------------------------------------------------
@@ -294,7 +294,7 @@ def test_join_without_dest_runs_the_dialogue_then_spends_the_code(
 
     assert keyring.fetch_master(home=home_b) == \
         keyring.fetch_master(home=home_a)
-    assert config.load(home_b)["destination"] == dest_spec
+    assert config.load(home_b).destination == dest_spec
 
 
 def test_a_mangled_code_is_refused_before_a_single_question(tmp_path,

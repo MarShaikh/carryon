@@ -42,6 +42,7 @@ for the first of them on this module.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import contextlib
 import hashlib
 import json
@@ -51,11 +52,13 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from . import (archive, bases, capture, choosing, config, crypto,
-               destinations, external, history, keyring, lock, prompting,
+from . import (archive, bases, capture, choosing, config, crypto, fs,
+               destinations, history, keyring, lock, prompting,
                rekey, setup_mark)
-from .adapters import ADAPTERS, CATEGORIES, HISTORY, SETUP_CATEGORIES
-from .destinations.base import counted as _n, printable
+from .adapters import ADAPTERS
+from .model import (CATEGORIES, HISTORY, SETUP_CATEGORIES, Config, apply_excludes,
+                    machine_name_refusal)
+from .text import counted as _n, printable
 
 # --- what the commands ask, from the modules that own it ---------------------
 #
@@ -162,8 +165,8 @@ def _swapped_registry(effective: dict):
         ADAPTERS.update(saved)
 
 
-def _effective_adapters(cfg: dict, home) -> dict:
-    filtered, unmatched = config.apply_excludes(ADAPTERS, cfg["excludes"])
+def _effective_adapters(cfg: Config, home) -> dict:
+    filtered, unmatched = apply_excludes(ADAPTERS, cfg.excludes)
     for pattern in unmatched:
         print(f"note: exclude pattern {pattern!r} matched nothing")
     user = config.user_adapter(cfg, home)
@@ -174,10 +177,10 @@ def _effective_adapters(cfg: dict, home) -> dict:
 
 def _open_destination(home):
     cfg = config.load(home)
-    if not cfg["destination"]:
+    if not cfg.destination:
         raise SystemExit(
             "no Destination configured - run `carryon init --dest SPEC` first")
-    return cfg, destinations.from_spec(cfg["destination"], home)
+    return cfg, destinations.from_spec(cfg.destination, home)
 
 
 def _require_master(home, for_push: bool = False) -> bytes:
@@ -292,10 +295,7 @@ def init(args, home) -> int:
 
     display, master = crypto.new_recovery_key()
     keyring.store_master(master, home=home, key_file=key_file)
-    cfg = config.default_config()
-    cfg["destination"] = spec
-    cfg["machine"] = machine
-    path = config.save(cfg, home)
+    path = config.save(Config(machine=machine, destination=spec), home)
 
     choosing.report(dest)
     print(f"initialised: machine {machine!r}, Destination {dest.describe()}")
@@ -324,8 +324,8 @@ def _machine_name(args, fallback=None) -> str:
     that names no Destination yet may still name the machine, and that is
     the user's word over the hostname's.
     """
-    machine = args.machine or fallback or config.default_config()["machine"]
-    why = config.machine_name_refusal(machine)
+    machine = args.machine or fallback or Config.default().machine
+    why = machine_name_refusal(machine)
     if why is not None:
         raise SystemExit(
             f"machine name {printable(machine)!r}: {why}."
@@ -388,7 +388,7 @@ def _existing_config(args, home, leg: str, run: str, not_it: str,
     is local, so each leg calls it before its key, its code or the network
     can be spent.
     """
-    path = config.config_path(home)
+    path = fs.config_path(home)
     try:
         cfg = config.load(home)
     except SystemExit as exc:
@@ -400,12 +400,12 @@ def _existing_config(args, home, leg: str, run: str, not_it: str,
             f"{exc}\n{leg} keeps this machine's config rather than "
             f"writing a new one, so fix {path} or remove it, then run "
             f"`{run}` again. {unspent}")
-    if not cfg["destination"]:
+    if not cfg.destination:
         # A config with no Destination may still hold handpicks and a name,
         # so it is built on rather than replaced.
         return (cfg, False, args.dest,
-                _machine_name(args, fallback=cfg["machine"]), path)
-    spec, machine = cfg["destination"], cfg["machine"]
+                _machine_name(args, fallback=cfg.machine), path)
+    spec, machine = cfg.destination, cfg.machine
 
     def disagrees(flag, given, have):
         return SystemExit(
@@ -433,10 +433,7 @@ def _take_key(home, cfg, kept, spec, machine, master, revision,
     every later push and pull looks the mark up by.
     """
     if not kept:
-        fresh = dict(cfg)
-        fresh["destination"] = spec
-        fresh["machine"] = machine
-        config.save(fresh, home)
+        config.save(dataclasses.replace(cfg, destination=spec, machine=machine), home)
     keyring.store_master(master, home=home, key_file=key_file)
     _record_revision(home, spec, revision)
 
@@ -701,7 +698,7 @@ def _push(args, home, held) -> int:
     apply = bool(getattr(args, "apply", False))
     verbose = bool(getattr(args, "verbose", False))
     cfg, dest = _open_destination(home)
-    machine = cfg["machine"]
+    machine = cfg.machine
     now = _utc_now()
 
     effective = _effective_adapters(cfg, home)
@@ -744,21 +741,21 @@ def _push(args, home, held) -> int:
     # Read before the mark below is written, because that write replaces a
     # state.json that would not read, and with it the warning that the
     # Bases in it were lost.
-    known_bases = bases.load(home, cfg["destination"]) if do_history else {}
+    known_bases = bases.load(home, cfg.destination) if do_history else {}
     if apply:
         # Removal first: it is the more specific reading of the same missing
         # number, and it names what actually happened.
-        _refuse_on_index_removal(home, cfg["destination"], index, "push")
-        _refuse_on_rollback(home, cfg["destination"], index)
+        _refuse_on_index_removal(home, cfg.destination, index, "push")
+        _refuse_on_rollback(home, cfg.destination, index)
         # Recorded here rather than only beside save_index below, because
         # what the mark answers is 'has this machine ever read an Index at
         # this Destination' and it has, whether or not this push turns out
         # to change anything worth sealing.
-        _record_revision(home, cfg["destination"],
+        _record_revision(home, cfg.destination,
                          archive.index_revision(index))
     else:
-        note = (_index_removed_note(home, cfg["destination"], index)
-                or _rollback_note(home, cfg["destination"], index))
+        note = (_index_removed_note(home, cfg.destination, index)
+                or _rollback_note(home, cfg.destination, index))
         if note:
             print(f"warning: {note}\n--apply will refuse until that is "
                   "sorted out.\n")
@@ -794,11 +791,12 @@ def _push(args, home, held) -> int:
         # The one place a Setup is materialised in the clear, and the
         # directory it goes in is one carryon makes under its own state -
         # so it is answered for the way every other component under there
-        # now is (config.state_write_path). A link at that name published
+        # now is (fs.state_write_path). A link at that name published
         # the whole Setup into the tree it pointed at, and a plain file at
         # it was a FileExistsError out of push with no report at all.
-        staging_root, why_staging = config.state_write_path(
-            home, "staging", directory=True)
+        staged = fs.state_write_path(home, "staging", directory=True)
+        staging_root, why_staging = ((None, staged.why) if isinstance(staged, fs.Refused)
+                                     else (staged, None))
     if why_staging is not None:
         # A Setup is captured in the clear before it is published, so the
         # directory it is staged in has to be carryon's own. Named in the
@@ -998,7 +996,7 @@ def _push(args, home, held) -> int:
         index_changed = True
     if apply and index_changed:
         archive.save_index(dest, master, index)
-        _record_revision(home, cfg["destination"],
+        _record_revision(home, cfg.destination,
                          archive.index_revision(index))
     if apply and setup_pushed:
         # After the Index is sealed, so the mark never names a stamp the
@@ -1006,14 +1004,14 @@ def _push(args, home, held) -> int:
         # the stored one, so no digest of this machine's whole Setup
         # describes it, and the mark goes rather than lies (ADR-0015).
         setup_mark.settle(
-            home, cfg["destination"], setup_stamp,
+            home, cfg.destination, setup_stamp,
             setup_seen.get("digest")
             if setup_mark.whole(setup_categories, want_agents) else None)
     if apply:
         # After the Index is sealed, so a Base never records an agreement
         # with a stored tree the Index does not name. A push replaces the
         # stored tree whole, so it replaces the project's Bases whole too.
-        bases.record(home, cfg["destination"],
+        bases.record(home, cfg.destination,
                      {cwd: _member_bases(members)
                       for cwd, members in agreed_bases.items()},
                      replace=True)
@@ -1285,24 +1283,24 @@ def pull(args, home) -> int:
     index = archive.load_index(dest, master)
     # Before the banner, because nothing has been read or written yet and the
     # refusal is the whole of what this pull has to say.
-    _refuse_on_index_removal(home, cfg["destination"], index, "pull")
+    _refuse_on_index_removal(home, cfg.destination, index, "pull")
 
     print(f"Pulling from {dest.describe()}\n" if apply
           else f"Dry run: would pull from {dest.describe()}\n")
-    _warn_on_rollback(home, cfg["destination"], index)
+    _warn_on_rollback(home, cfg.destination, index)
     # Read before the mark is raised, since recording this pull's revision
     # would make the rollback invisible to the Setup half below.
-    rolled_back = _rollback_note(home, cfg["destination"], index)
+    rolled_back = _rollback_note(home, cfg.destination, index)
     # Before the mark is written, as on push: that write replaces a
     # state.json that would not read.
-    known_bases = bases.load(home, cfg["destination"]) if do_history else {}
+    known_bases = bases.load(home, cfg.destination) if do_history else {}
     # One directory per pull for every file it replaces, Setup items and
     # memory files alike, so everything one run wrote over is in one place.
     backup_root = _backup_root(home)
     if apply:
         # A dry run is a plan and writes nothing under $HOME, high-water
         # mark included; it still reads the mark to warn.
-        _record_revision(home, cfg["destination"],
+        _record_revision(home, cfg.destination,
                          archive.index_revision(index))
 
     effective = _effective_adapters(cfg, home)
@@ -1694,9 +1692,9 @@ def pull(args, home) -> int:
                 _report_refused(c_refused, home, notes)
 
     if apply:
-        bases.record(home, cfg["destination"], unchanged_bases, replace=True)
-        bases.record(home, cfg["destination"], pulled_bases)
-        bases.record_filed(home, cfg["destination"], filed_bases)
+        bases.record(home, cfg.destination, unchanged_bases, replace=True)
+        bases.record(home, cfg.destination, pulled_bases)
+        bases.record_filed(home, cfg.destination, filed_bases)
 
     # Setup half: replace wholesale after a backup (ADR-0002), deferring to
     # whatever already owns a path (ADR-0007).
@@ -1883,7 +1881,7 @@ def pull(args, home) -> int:
                         setup_notes.append(
                             f"  not restored: {printable(label)}: "
                             f"{printable(reason)}")
-                    do, skip = external.plan(writes, home, force=force)
+                    do, skip = fs.plan(writes, home, force=force)
                     # backup_root is minted once at the top of this pull, so
                     # every file this run replaces is recoverable from one
                     # place (ADR-0002), and named through a helper so the same
@@ -1942,7 +1940,7 @@ def pull(args, home) -> int:
                         f"{'written' if apply else 'to write'}")
                     if apply:
                         _settle_pulled_setup(
-                            home, cfg["destination"], effective, staging,
+                            home, cfg.destination, effective, staging,
                             setups[source].get("index_stamp"),
                             setup_mark.whole(setup_categories), leg_short)
         setup_lines += setup_notes
@@ -2154,7 +2152,7 @@ def pair(args, home) -> int:
 
 
 def _pair(home, cfg, dest, master) -> int:
-    spec = cfg["destination"]
+    spec = cfg.destination
 
     # A pairing hands over more than the key. The joining machine has no way
     # of its own to learn that this Archive has an Index, and that fact is
@@ -2185,7 +2183,7 @@ def _pair(home, cfg, dest, master) -> int:
 
     print("Pairing code - on the new machine, run:")
     print()
-    print(f"    carryon init --join {code} --dest {cfg['destination']}")
+    print(f"    carryon init --join {code} --dest {cfg.destination}")
     print()
     print("Use it once, within 24 hours.")
     if isinstance(dest, destinations.GitDestination):

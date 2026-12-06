@@ -28,6 +28,7 @@ source ADR-0014 leaves, and the only one that gets content into a sealed
 object at all. See `plant_setup`.
 """
 
+import dataclasses
 import json
 import pathlib
 import re
@@ -39,6 +40,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, crypto, keyring, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_SETTINGS, SETUP_CATEGORIES, author_setup,
@@ -294,9 +296,9 @@ def test_an_archive_with_no_index_restores_nothing_and_says_why(tmp_path,
     # hand this machine the fact it is missing: this is a home that came by
     # the master key some way carryon does not offer.
     keyring.store_master(keyring.fetch_master(home=home_a), home=home_b)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = "machine-b"
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine="machine-b")
     config.save(cfg, home_b)
     capsys.readouterr()
 

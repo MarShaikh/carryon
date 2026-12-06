@@ -17,6 +17,7 @@ Every home here is synthetic, the OS keychain is forced to the fallback file,
 and all content is invented.
 """
 
+import dataclasses
 import argparse
 import hashlib
 import io
@@ -31,6 +32,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, keyring, rekey, resolve, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 UUID_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -86,9 +88,9 @@ def linked(tmp_path, name, master_from, dest_spec, machine) -> pathlib.Path:
     memory of its own until it pulls."""
     home = build_home(tmp_path, name)
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
     return home
 
@@ -485,12 +487,12 @@ def test_a_resolve_whose_base_cannot_be_written_resolves_nothing(diverged):
 
 def test_a_refused_write_is_not_reported_as_replaced(pair, monkeypatch,
                                                      capsys):
-    from carryon import external
+    from carryon import fs
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
     assert sync.push(ns(apply=True), pair.home_a) == 0
-    real = external.write_owned
+    real = fs.write_owned
     monkeypatch.setattr(
-        external, "write_owned",
+        fs, "write_owned",
         lambda target, *a, **kw: (
             "refused for this test" if target.name == "notes.md"
             and ".carryon" not in target.parts

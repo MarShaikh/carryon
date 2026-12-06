@@ -154,7 +154,8 @@ import shutil
 import subprocess
 import tempfile
 
-from .base import Destination, printable, report_skipped, require_key
+from ..text import printable
+from .base import Destination, report_skipped, require_key
 
 # rclone's documented exit code for "directory not found", and the only entry
 # in its taxonomy this module relies on. It is the answer an Archive nobody
@@ -169,7 +170,7 @@ def _tail(stderr, lines: int = 3) -> str:
     Bytes when the call asked for them and str when it did not, so both are
     taken. Through `printable` either way: the text is whatever the remote
     told rclone, it lands in the line that reports a refusal, and a name that
-    can hold a CSI escape (base.printable says why) is no different from an
+    can hold a CSI escape (text.printable says why) is no different from an
     error message that can.
 
     Escaped per line rather than over the joined text, because carryon writes

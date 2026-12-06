@@ -27,9 +27,9 @@ from __future__ import annotations
 
 import pathlib
 
-from . import archive, config, external, history, rekey
-from .adapters import CATEGORIES
-from .destinations.base import printable
+from . import fs, archive, config, history, rekey
+from .model import CATEGORIES, NAME_MAX
+from .text import printable
 
 
 # --- which stored item may be written where ----------------------------------
@@ -49,7 +49,7 @@ SETUP_OWN_FILES = ("MANIFEST.json", "RESTORE.md", archive.SETUP_STAMP_NAME)
 # The per-name cap is config's, not a second 255: the same limit decides what
 # a machine may be called, and one fact spelled in two modules is one fact
 # that can come to mean two things.
-NAME_MAX = config.NAME_MAX
+NAME_MAX = NAME_MAX
 PATH_MAX = 1024
 
 
@@ -95,7 +95,7 @@ def _within_path_limit(path) -> bool:
     Bounding the relative half of a stored item is not the same question.
     What a syscall sees is a local root joined onto it, so a `src` that is
     comfortably inside PATH_MAX on its own can still be past it once $HOME is
-    in front - and external.plan walks that path with is_symlink(), which
+    in front - and fs.plan walks that path with is_symlink(), which
     re-raises ENAMETOOLONG out of a pull written to treat trouble as a
     refusal. The bound is the smallest PATH_MAX carryon runs against (macOS,
     1024) rather than the local one: a Setup path near either limit is not a
@@ -154,7 +154,7 @@ def _setup_target(src, home, declared) -> tuple:
     Three checks, narrowing. Lexical containment first, judged on the
     unresolved path because a ~/.claude/settings.json symlinked into a
     dotfiles repo outside $HOME is externally owned rather than an escape -
-    ADR-0007 has external.plan decide that one, and resolving the WHOLE path
+    ADR-0007 has fs.plan decide that one, and resolving the WHOLE path
     here would quietly overrule it. Then carryon's own state. Then the only
     rule that holds under --force, which discards the ADR-0007 deference and
     would otherwise turn a lexically contained src into a write through any
@@ -164,7 +164,7 @@ def _setup_target(src, home, declared) -> tuple:
     The state check resolves, where the containment check above deliberately
     does not, and the two do not conflict: config.lands_in_state refuses only
     when the resolved path lands in ~/.carryon, so a dotfiles symlink pointing
-    anywhere ELSE is left for external.plan exactly as before. It is the one
+    anywhere ELSE is left for fs.plan exactly as before. It is the one
     check that must win under --force - --force means 'write through a link I
     own' (ADR-0007), never 'write into carryon's own state' - so it precedes
     the declared check, which is the branch --force discards. The capture leg
@@ -407,8 +407,8 @@ def _backed_up(target, backup_path, home, identities=None):
 
     A Setup backup is a write of the user's content into carryon's own state,
     and it was the one restore-leg write that asked neither of the questions
-    its two neighbours ask. `external.plan` beside it asks external.owner_of
-    about the target; config.write_state_file beside it opens with O_NOFOLLOW
+    its two neighbours ask. `fs.plan` beside it asks fs.held_by
+    about the target; fs.write_state_file beside it opens with O_NOFOLLOW
     and refuses a second hard link. This asked nothing, so a link at
     ~/.carryon/backups sent a user's Setup into whatever tree it pointed at,
     and a link standing where the copy lands was followed and truncated -
@@ -416,17 +416,17 @@ def _backed_up(target, backup_path, home, identities=None):
     write nobody had reviewed.
 
     Both questions, then, and each from the boundary it belongs to.
-    `config.state_write_path` answers the first: the directories under
+    `fs.state_write_path` answers the first: the directories under
     ~/.carryon that this pull is about to make - 'backups', the stamped
     directory, and the item's own path within it - are asked about one at a
     time and made as it goes. ~/.carryon itself is not, which is the line
-    config.write_state_file already draws for the same reason: the state
+    fs.write_state_file already draws for the same reason: the state
     directory living in a synced folder is the user's own arrangement.
     A backup_path that is not under ~/.carryon at all is refused rather than
     made, because the only place a pull is entitled to make room is carryon's
     own state.
 
-    Then the write goes through config.write_state_bytes, exclusively,
+    Then the write goes through fs.write_state_bytes, exclusively,
     because every component of that chain was minted by this pull and
     anything already sitting at the name is by definition not carryon's file.
 
@@ -444,18 +444,18 @@ def _backed_up(target, backup_path, home, identities=None):
     """
     try:
         parts = pathlib.Path(backup_path).relative_to(
-            config.state_dir(home)).parts
+            fs.state_dir(home)).parts
     except ValueError:
         return ("the backup would land outside ~/.carryon, and carryon's own "
                 "state directory is the one place a pull makes room in")
-    _room, why = config.state_write_path(home, *parts)
-    if why is not None:
-        return why
+    room = fs.state_write_path(home, *parts)
+    if isinstance(room, fs.Refused):
+        return room.why
     data, why = config.read_carryable(target, home, identities,
                                       leaves_machine=False)
     if data is None:
         return f"the file that is there now will not read ({why})"
-    return config.write_state_bytes(backup_path, data, exclusive=True)
+    return fs.write_state_bytes(backup_path, data, policy="new")
 
 
 def _restore_setup_item(target, source_path, backup_path, home, maps,
@@ -480,8 +480,8 @@ def _restore_setup_item(target, source_path, backup_path, home, maps,
     IsADirectoryError). Both used to land mid-loop, after earlier items were
     written and their backups taken, with the report never printed.
 
-    The write is external.write_owned, which is the same sentence one level
-    up: external.plan answered about these names before the loop began, and
+    The write is fs.write_owned, which is the same sentence one level
+    up: fs.plan answered about these names before the loop began, and
     what is at a name is not a thing an answer keeps being right about. It
     carries `force` for the same reason the plan does - ADR-0007's escape
     hatch is one decision, and a plan that lets an item through to a writer
@@ -517,7 +517,7 @@ def _restore_setup_item(target, source_path, backup_path, home, maps,
         return None, True, (f"this machine would not take that write "
                             f"({exc.strerror or exc}) - the stored Setup "
                             "names a path that is something else here")
-    why = external.write_owned(target, data, home, force=force)
+    why = fs.write_owned(target, data, home, policy="force" if force else "owned")
     if why is not None:
         return None, True, (f"{why} - the stored Setup names a path that is "
                             "something else here")

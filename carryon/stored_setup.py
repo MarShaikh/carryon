@@ -35,8 +35,9 @@ from __future__ import annotations
 import json
 import pathlib
 
-from . import archive, config
-from .destinations.base import printable
+from . import archive
+from .text import printable
+from .model import machine_name_refusal
 
 # What a sealed Setup's key ends with, so a listing can be split back into a
 # machine name. Spelled once here rather than re-derived beside each use: it is
@@ -130,7 +131,7 @@ def _machine_name_refusal(machine: str):
     A directory under setups/ is a pre-ADR-0014 Setup, and the caller
     answers that case, not this function.
 
-    The shape half is `config.machine_name_refusal` rather than a second
+    The shape half is `model.machine_name_refusal` rather than a second
     spelling here, and the round that discovered why is the reason it moved:
     the CLI enumeration recorded THIS function as the door `--machine` goes
     through, and this function has one caller, on the pull leg, over names
@@ -140,7 +141,7 @@ def _machine_name_refusal(machine: str):
     """
     if not machine:
         return "the Archive holds a Setup key with no machine name in it"
-    return config.machine_name_refusal(machine)
+    return machine_name_refusal(machine)
 
 
 def _vouched_machines(index, machines) -> dict:

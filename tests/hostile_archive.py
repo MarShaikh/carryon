@@ -30,6 +30,7 @@ Every home is synthetic, the OS keychain is forced to the fallback file, and
 the "secret" planted in the victim's home is invented text.
 """
 
+import dataclasses
 import argparse
 import json
 import pathlib
@@ -43,6 +44,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      keyring, sync)
+from carryon.model import Config  # noqa: E402
 
 GOOD_SETTINGS = '{"model": "opus"}'
 GOOD_CLAUDE_MD = "Answer briefly.\n"
@@ -94,9 +96,9 @@ def link_home(home, dest_spec, machine, master_from) -> None:
     """Give the second home the same master key and Destination, without the
     pairing theatre (that flow has its own test)."""
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 

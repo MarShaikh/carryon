@@ -22,7 +22,7 @@ import pathlib
 import re
 
 from . import archive, bases, history, hooks, resolve, setup_mark
-from .destinations.base import printable
+from .text import printable
 from .highwater import _begin_command, _index_removed_note, _rollback_note
 from .session import (_canonical_members, _digests_hash, _index_veto,
                       _members_hash, _no_history_here)
@@ -60,7 +60,7 @@ def survey(home) -> Survey:
     home = pathlib.Path(home)
     cfg, dest = _open_destination(home)
     master = _require_master(home)
-    spec = cfg["destination"]
+    spec = cfg.destination
     effective = _effective_adapters(cfg, home)
     index = archive.load_index(dest, master)
 

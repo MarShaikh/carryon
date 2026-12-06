@@ -135,7 +135,7 @@ type rather than a convention. The implementations are `DirStore`,
 would put ciphertext over a file outside the root. It shrinks to one
 `_descend` function.
 
-### 8. The ownership family in external.py → `fs.write` returning a result
+### 8. The ownership family in fs.py → `fs.write` returning a result
 
 `owner_of`, `classify`, `plan` and `write_owned` (8 parameters) become:
 
@@ -320,16 +320,18 @@ parsers. Tests on wording and on private functions go.
 0. **Gate.** Python floor goes to 3.11, pytest only, ruff and pyright config
    in place. CI enforces the gate on a ratchet list in `pyproject.toml`, which
    starts with `carryon/__init__.py` and `.github/gate.py` and only grows.
-1. **Typed core.** `model.py` with the parsers, and `fs.py`. Callers move onto
-   them. `lock.py` moves onto `fs.py` and joins the gate. Fixes #50 (Python
-   3.14 pathlib: dot-only `*.jsonl` names, and `is_dir()` swallowing
-   `ENAMETOOLONG`) where `fs.py` takes over those calls.
-2. **Stores.** `store.py` and `archive.py`, with one verification rule.
-3. **History.** `Tree`, `verdict`, `State`, push and pull for the History,
+1. **Typed core.** `model.py` with the `Item` union, `Adapter`, `Config` and
+   its parser; `adapters.py`; `fs.py`; `text.py`. Callers move onto them.
+   `lock.py` moves onto `fs.py`. All five join the gate. Fixes the half of #50
+   that `fs.py` takes over: `is_dir()` swallowing `ENAMETOOLONG`.
+2. **Stores.** `store.py` and `archive.py`, with one verification rule, and
+   the `Index` parser.
+3. **History.** `Tree`, `verdict`, `State` and its parser, push and pull for the History,
    `report.py`. The lock wraps the new push from the Index read to the seal.
    Whatever is left of #50 in discovery gets fixed here, and CI adds Python
    3.14 to the matrix.
-4. **Setup.** `setup.py`, the partial merge, `capture`.
+4. **Setup.** `setup.py`, the partial merge, `capture`, and the `Manifest`
+   parser.
 5. **Commands.** init, join, recover, pair, status, resolve, handover, doctor,
    hooks, cli. The ratchet then covers the whole package.
 6. **Sweep.** Dead modules, docs and CONTEXT.md, ADR notes for

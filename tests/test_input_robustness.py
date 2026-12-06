@@ -23,6 +23,7 @@ carryon whose shape this one does not know, or by a $HOME that came back
 wrong from a backup.
 """
 
+import dataclasses
 import argparse
 import json
 import os
@@ -34,8 +35,10 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import fs  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      keyring, rekey, restore, sync)
+from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (SETUP_CATEGORIES,  # noqa: E402
                                    reread_setup, reseal_setup, stored_setup)
 
@@ -117,9 +120,9 @@ def build_home_b(tmp_path) -> pathlib.Path:
 
 def link_home(home, dest_spec, machine, master_from) -> None:
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 
@@ -480,7 +483,7 @@ def test_a_config_that_is_a_directory_is_refused_by_name(configured):
     synced folder or a restored backup makes one. read_text() sits outside
     config.load's guard, so IsADirectoryError came out of init, push, pull
     and capture alike."""
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.unlink()
     path.mkdir()
 
@@ -496,7 +499,7 @@ def test_a_config_that_will_not_read_is_refused_by_name(configured):
     parse failures."""
     if not unprivileged():
         return
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.chmod(0o000)
     try:
         with pytest.raises(SystemExit) as exc:
@@ -518,7 +521,7 @@ def test_a_config_that_is_a_symlink_loop_is_refused_by_name(configured):
     the unresolved path under the other), and the answer here must not depend
     on which of them is running.
     """
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.unlink()
     other = path.parent / "config-loop.json"
     path.symlink_to(other)
@@ -534,7 +537,7 @@ def test_a_home_with_no_carryon_directory_still_loads_the_defaults(tmp_path):
     """The other side of dropping exists(): a missing file, and a missing
     ~/.carryon around it, are still the effortless default rather than a
     refusal. `carryon init` runs on a machine that has neither."""
-    assert config.load(tmp_path / "never-set-up")["destination"] == ""
+    assert config.load(tmp_path / "never-set-up").destination == ""
 
 
 def test_a_config_nested_past_the_recursion_limit_is_refused_by_name(
@@ -542,7 +545,7 @@ def test_a_config_nested_past_the_recursion_limit_is_refused_by_name(
     """json.loads answers deep nesting with RecursionError, which is not a
     ValueError - the one exception a two-name guard misses, and the cheapest
     to produce."""
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.write_text(deep_json())
 
     with pytest.raises(SystemExit) as exc:
@@ -556,7 +559,7 @@ def test_a_config_that_will_not_read_stops_a_subcommand_with_a_sentence(
     """Driven through a subcommand rather than through config.load, because
     'a traceback out of EVERY subcommand' is the claim: load runs before push
     has decided anything at all."""
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.unlink()
     path.mkdir()
 
