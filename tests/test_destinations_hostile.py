@@ -60,7 +60,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, keyring, rekey, sync  # noqa: E402
-from carryon.destinations.base import require_key  # noqa: E402
+from carryon.destinations.base import parse_key  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from carryon.destinations.rclone_remote import RcloneDestination  # noqa: E402
@@ -372,11 +372,11 @@ def test_an_ancestor_carryon_cannot_traverse_does_not_raise(tmp_path, capsys):
 
 
 def test_a_key_holding_a_nul_is_refused_as_a_key(tmp_path, capsys):
-    """require_key is the rule every later syscall is held to, so it has to
+    """parse_key is the rule every later syscall is held to, so it has to
     refuse what those syscalls refuse. A NUL reaches os.lstat and comes back
     as ValueError from inside a read written to return None."""
     with pytest.raises(ValueError):
-        require_key("carryon/setups/mac/a\x00b")
+        parse_key("carryon/setups/mac/a\x00b")
 
     dest, _ = archive_with(tmp_path)
     assert dest.list("carryon/") == [SETUP_PREFIX + "/settings.json"]
@@ -589,7 +589,7 @@ def test_a_prefix_of_refusals_still_serves_the_one_real_object(tmp_path):
 # it likes on clone, and the clone sits at a FIXED depth under $HOME, so a
 # committed link of a fixed number of parent steps is the same read on every
 # machine that pulls. Everything below the clone's root - the walk, the read,
-# the write, the delete - comes from LocalTreeDestination and was probed to
+# the write, the delete - comes from DirectoryDestination and was probed to
 # death in the section above; what is left here is git itself, and git is
 # another program, so its OUTPUT is input the same way a listing is.
 #

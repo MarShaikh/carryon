@@ -60,6 +60,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import archive, cli, config, crypto, keyring, rekey, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
@@ -269,11 +270,11 @@ def sealed_objects(dest, master) -> list:
     index = archive.load_index(dest, master)
     objects = [(archive.INDEX_LABEL, archive.INDEX_KEY)]
     objects += [(archive.session_label(uuid), meta["object"])
-                for uuid, meta in index["sessions"].items()]
+                for uuid, meta in index.sessions.items()]
     objects += [(archive.project_label(cwd), meta["object"])
-                for cwd, meta in index["projects"].items()]
+                for cwd, meta in index.projects.items()]
     objects += [(archive.setup_label(machine), archive.setup_key(machine))
-                for machine in index.get("setups", {})]
+                for machine in index.setups]
     listed = set(dest.list(archive.SESSIONS_PREFIX)) \
         | set(dest.list(archive.PROJECTS_PREFIX)) \
         | set(dest.list(archive.SETUPS_PREFIX))
@@ -633,8 +634,8 @@ def test_a_session_served_at_another_sessions_key_is_withheld_and_flagged(
     dest = joined.dest
     master = keyring.fetch_master(home=joined.home_b)
     index = archive.load_index(dest, master)
-    dest.write(index["sessions"][U2]["object"],
-               dest.read(index["sessions"][U1]["object"]))
+    dest.write(index.sessions[U2]["object"],
+               dest.read(index.sessions[U1]["object"]))
 
     assert sync.pull(ns(apply=True), joined.home_b) == 2
     out = capsys.readouterr().out
@@ -670,13 +671,13 @@ def test_pushing_back_from_b_leaves_neither_machines_home_in_the_archive(
 
     master = keyring.fetch_master(home=joined.home_b)
     index = archive.load_index(joined.dest, master)
-    assert set(index["sessions"]) == {U1, U2, U3, UB}
-    assert set(index["setups"]) == {"mac-a", "box-b"}
+    assert set(index.sessions) == {U1, U2, U3, UB}
+    assert set(index.setups) == {"mac-a", "box-b"}
     for uuid in (U1, U2):
-        key = index["sessions"][uuid]["object"]
+        key = index.sessions[uuid]["object"]
         assert joined.dest.read(key) == untouched[key], \
             f"{uuid} was re-uploaded although both machines agree on it"
-    key = index["sessions"][U3]["object"]
+    key = index.sessions[U3]["object"]
     assert joined.dest.read(key) == untouched[key], \
         "B's divergent copy of U3 overwrote A's in the Archive"
 
@@ -708,13 +709,13 @@ def test_recovery_key_alone_reopens_the_index(journey):
 
     master = crypto.parse_recovery_key(journey.recovery)
     index = archive.load_index(journey.dest, master)
-    assert set(index["sessions"]) == {U1, U2, U3}
-    assert index["setups"]["mac-a"]["pushed_at"]
+    assert set(index.sessions) == {U1, U2, U3}
+    assert index.setups["mac-a"]["pushed_at"]
 
     # The Index is a catalogue, not the History: 'the last resort' has to
     # mean the same key opens the Sessions it points at, seal and all.
     tar = archive.get_session(journey.dest, master, U2,
-                              index["sessions"][U2]["object"])
+                              index.sessions[U2]["object"])
     members = tarfile.open(fileobj=io.BytesIO(tar)).getnames()
     assert U2 + ".jsonl" in members
 
@@ -768,7 +769,7 @@ def plant_hostile(joined) -> pathlib.Path:
     #     restored anything at all.
     master = keyring.fetch_master(home=home_b)
     index = archive.load_index(joined.dest, master)
-    victim = index["sessions"][U1]["object"]
+    victim = index.sessions[U1]["object"]
     blob = bytearray(joined.dest.read(victim))
     blob[-1] ^= 0xFF
     joined.dest.write(victim, bytes(blob))
@@ -950,11 +951,11 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     index = archive.load_index(joined.dest, master)
     named = [(archive.INDEX_LABEL, archive.INDEX_KEY)]
     named += [(archive.session_label(uuid), meta["object"])
-              for uuid, meta in index["sessions"].items()]
+              for uuid, meta in index.sessions.items()]
     named += [(archive.project_label(cwd), meta["object"])
-              for cwd, meta in index["projects"].items()]
+              for cwd, meta in index.projects.items()]
     named += [(archive.setup_label(machine), archive.setup_key(machine))
-              for machine in index.get("setups", {})]
+              for machine in index.setups]
     listed = set(joined.dest.list(archive.SESSIONS_PREFIX)) \
         | set(joined.dest.list(archive.PROJECTS_PREFIX)) \
         | set(joined.dest.list(archive.SETUPS_PREFIX))
@@ -962,7 +963,7 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
         "a push from B adopted the planted machine, or lost track of an object"
     assert joined.dest.read(ROGUE_OBJECT) == b"not a sealed object" * 8, \
         "B's push rewrote the planted object instead of leaving it alone"
-    assert ROGUE_MACHINE not in index.get("setups", {}), \
+    assert ROGUE_MACHINE not in index.setups, \
         "a push from B vouched for the machine the attacker invented"
 
     opened = 0
@@ -1136,7 +1137,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
     main.write_bytes(b"".join(lines[:-1]))  # a strict prefix: B is behind
 
     master = keyring.fetch_master(home=home_b)
-    entry_before = archive.load_index(joined.dest, master)["sessions"][U1]
+    entry_before = archive.load_index(joined.dest, master).sessions[U1]
     blob_before = joined.dest.read(entry_before["object"])
 
     assert sync.push(ns(apply=True), home_b) == 0
@@ -1153,7 +1154,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
     assert joined.dest.read(entry_before["object"]) == blob_before, \
         "a push from behind overwrote the Archive's longer copy"
     index_after = archive.load_index(joined.dest, master)
-    assert index_after["sessions"][U1] == entry_before, \
+    assert index_after.sessions[U1] == entry_before, \
         "the Index entry for the longer copy was rewritten"
 
 
@@ -1730,7 +1731,7 @@ def _stored_session_members(dest, master, uuid) -> dict:
     """{member name: bytes} of the Archive's copy of one Session tree."""
     index = archive.load_index(dest, master)
     tar_bytes = archive.get_session(dest, master, uuid,
-                                    index["sessions"][uuid]["object"])
+                                    index.sessions[uuid]["object"])
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
         return {m.name: tar.extractfile(m).read()
                 for m in tar.getmembers() if m.isfile()}
@@ -1780,7 +1781,7 @@ def damage_archive(joined) -> str:
     """
     master = keyring.fetch_master(home=joined.home_b)
     dest = joined.dest
-    victim = archive.load_index(dest, master)["sessions"][U1]["object"]
+    victim = archive.load_index(dest, master).sessions[U1]["object"]
     dest.write(victim, crypto.seal(b"a lost block, not a tar", master,
                                    archive.session_label(U1)))
     bad_key = U2 + LONE_SURROGATE
@@ -1911,15 +1912,15 @@ def test_a_push_over_a_damaged_archive_carries_the_rest_and_keeps_the_damage(
         joined.dest.list(archive.SESSIONS_PREFIX), \
         "the object that record points at went with it"
     index = archive.load_index(joined.dest, master)
-    assert UB in index["sessions"], "B's own Session never reached the Archive"
-    assert U2 not in index["sessions"] and bad_key not in index["sessions"], \
+    assert UB in index.sessions, "B's own Session never reached the Archive"
+    assert U2 not in index.sessions and bad_key not in index.sessions, \
         "a key no machine can use came back into the live catalogue"
 
     # -- and A, which still holds U2, heals the catalogue on its next push ---
     assert sync.push(ns(apply=True), home_a) == 0
     capsys.readouterr()
     healed = archive.load_index(joined.dest, master)
-    assert U2 in healed["sessions"], \
+    assert U2 in healed.sessions, \
         "the machine that still held the Session could not re-mint its key"
     # Still flagged: a damaged OBJECT is not something a push can heal -
     # push refuses to overwrite an Archive copy it could not read - and the
@@ -2291,7 +2292,7 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
     master = crypto.parse_recovery_key(recovery)
     committed_setup = crypto.unseal(stored[setup_key], master,
                                     archive.setup_label("mac-a"))
-    members = dict(archive.tar_members(committed_setup, setup_key))
+    members = dict(tars.tar_members(committed_setup, setup_key))
     assert members.get("claude/settings.json") == b'{"model": "opus"}', \
         "the Setup came back through git with its bytes changed"
     assert all(key.startswith("carryon/") for key in stored), \
@@ -2363,9 +2364,9 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
     reader = GitDestination(spec, home=tmp_path / "reader-home")
     with time_limit(JOURNEY_LIMIT):
         index = archive.load_index(reader, master)
-    assert set(index["sessions"]) == {U1, U2, U3, UB}
-    assert set(index["setups"]) == {"mac-a", "box-b"}
-    for uuid, meta in index["sessions"].items():
+    assert set(index.sessions) == {U1, U2, U3, UB}
+    assert set(index.setups) == {"mac-a", "box-b"}
+    for uuid, meta in index.sessions.items():
         plain = crypto.unseal(reader.read(meta["object"]), master,
                               archive.session_label(uuid))
         with tarfile.open(fileobj=io.BytesIO(plain)) as tar:
@@ -2382,7 +2383,7 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
     # path restored, so the only place left that can see into a Setup is here.
     # Both machines, because each neutralises its OWN home and the bug worth
     # catching is the second one inheriting the first one's spellings.
-    for machine in index["setups"]:
+    for machine in index.setups:
         plain = crypto.unseal(reader.read(archive.setup_key(machine)), master,
                               archive.setup_label(machine))
         with tarfile.open(fileobj=io.BytesIO(plain)) as tar:

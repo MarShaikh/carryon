@@ -559,7 +559,7 @@ def test_a_machine_name_no_destination_key_can_hold_is_skipped_not_fatal(
 
 
 def test_a_setup_named_dot_does_not_enter_the_catalogue(paired):
-    """'.' passes require_key, so leaving the name check to it would admit a
+    """'.' passes parse_key, so leaving the name check to it would admit a
     machine whose stored Setup is the setups/ directory itself - a competitor
     in the tie-break that no push ever wrote.
 

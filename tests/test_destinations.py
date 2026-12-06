@@ -15,7 +15,6 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon.destinations import detect_candidates, from_spec  # noqa: E402
-from carryon.destinations.base import Destination  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from carryon.destinations.rclone_remote import RcloneDestination  # noqa: E402
@@ -170,40 +169,6 @@ def test_traversal_keys_are_refused(kind, tmp_path, monkeypatch):
     for bad in ("../escape", "/absolute", "a/../b", ""):
         with pytest.raises(ValueError):
             dest.write(bad, b"x")
-
-
-def test_every_write_goes_past_the_question_of_whether_it_happened(tmp_path):
-    """"Did the store actually do it" is asked ON THE BASE, like the four
-    verbs above it.
-
-    The base made read/write/delete/list concrete so no type could forget
-    their guards, and left this one question to each type to remember - which
-    rclone answered with a listing, right for a create and vacuous for an
-    update, and nobody else answered at all because a syscall that either
-    moved the bytes or raised had already answered it. A question each type
-    remembers is the shape every defect in this package has had. So `write`
-    calls `_confirm_write`, whose default says in as many words why nothing
-    more is needed, and a type whose write can lie overrides it.
-    """
-    asked = []
-
-    class Forgetful(Destination):
-        def _write_blob(self, key, data):
-            pass
-
-        def describe(self):
-            return "a type that answers nothing"
-
-    class Careful(Forgetful):
-        def _confirm_write(self, key, data):
-            asked.append((key, data))
-
-    Careful().write("carryon/index.enc", b"sealed")
-    assert asked == [("carryon/index.enc", b"sealed")], \
-        "Destination.write does not put the question to the type"
-    # And the default is an answer rather than an omission: a type that says
-    # nothing is one whose write already raised or moved the bytes.
-    Forgetful().write("carryon/index.enc", b"sealed")
 
 
 # --- directory ---------------------------------------------------------------

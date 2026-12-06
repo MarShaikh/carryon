@@ -128,7 +128,7 @@ def stored_session(pushed) -> tuple:
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
     index = archive.load_index(dest, master)
-    meta = index["sessions"][UUID_1]
+    meta = index.sessions[UUID_1]
     blob = dest.read(meta["object"])
     tar = archive.get_session(dest, master, UUID_1, meta["object"])
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
@@ -299,7 +299,7 @@ def test_push_with_an_identical_main_but_a_changed_tree_replaces(
     assert "History: 1 Session pushed" in out
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
-    meta = archive.load_index(dest, master)["sessions"][UUID_1]
+    meta = archive.load_index(dest, master).sessions[UUID_1]
     tar = archive.get_session(dest, master, UUID_1, meta["object"])
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         names = t.getnames()
@@ -312,7 +312,7 @@ def test_push_with_an_identical_main_but_a_changed_tree_replaces(
 def stored_names(pushed) -> list:
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
-    meta = archive.load_index(dest, master)["sessions"][UUID_1]
+    meta = archive.load_index(dest, master).sessions[UUID_1]
     tar = archive.get_session(dest, master, UUID_1, meta["object"])
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         return sorted(t.getnames())
@@ -398,8 +398,8 @@ def test_project_residue_follows_the_same_union_rule(pushed, tmp_path,
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
     index = archive.load_index(dest, master)
-    cwd = sorted(index["projects"])[0]
-    tar = archive.get_project(dest, master, cwd, index["projects"][cwd]["object"])
+    cwd = sorted(index.projects)[0]
+    tar = archive.get_project(dest, master, cwd, index.projects[cwd]["object"])
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         names = sorted(t.getnames())
         notes = t.extractfile("memory/notes.md").read()
@@ -537,7 +537,7 @@ def test_a_main_size_the_stored_object_contradicts_falls_back_to_the_bytes(
     home_b = linked(tmp_path, "home_bigsize", ["one", "elsewhere", "three"],
                     pushed.home_a, pushed.dest_spec, "machine-b")
     dest, index = index_at(pushed)
-    index["sessions"][UUID_1]["main_size"] = 10 ** 9
+    index.sessions[UUID_1]["main_size"] = 10 ** 9
     archive.save_index(dest, keyring.fetch_master(home=pushed.home_a), index)
     _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
@@ -560,7 +560,7 @@ def test_an_index_entry_naming_no_object_skips_rather_than_overwrites(
                     pushed.dest_spec, "machine-b")
     key_before, blob_before, _ = stored_session(pushed)
     dest, index = index_at(pushed)
-    index["sessions"][UUID_1].pop("object")
+    index.sessions[UUID_1].pop("object")
     archive.save_index(dest, keyring.fetch_master(home=pushed.home_a), index)
     capsys.readouterr()
 
@@ -709,11 +709,11 @@ def test_an_archive_with_no_session_objects_still_reads_as_fresh(tmp_path):
     only what a keyless Setup push writes (ADR-0004) plus a pairing blob,
     must keep returning a fresh Index rather than refusing."""
     dest = DirectoryDestination(tmp_path / "archive")
-    assert archive.load_index(dest, MASTER) == archive.fresh_index()
+    assert archive.load_index(dest, MASTER) == archive.Index()
 
     dest.write("carryon/setups/laptop/MANIFEST.json", b"{}")
     dest.write("carryon/pair/ABCDEF.enc", b"wrapped")
-    assert archive.load_index(dest, MASTER) == archive.fresh_index()
+    assert archive.load_index(dest, MASTER) == archive.Index()
 
 
 # --- item 3: a Destination dying on the READ path is a skip, not an abort -----

@@ -113,27 +113,31 @@ Item: TypeAlias = File | Tree | JsonStrip | Skills | Chats
 It is 40 private names imported with `# noqa: F401` so that tests can reach
 them. Tests go through the CLI and the public seams instead.
 
-### 7. Destination template methods → a four-method `Store` Protocol
+### 7. Destination template methods → a five-method `Destination` Protocol
 
 `Destination` has public verbs wrapping `_read_blob`, `_write_blob`,
 `_delete_blob`, `_list_keys`, `_confirm_write`, `_confirm_delete`,
 `skips_probe`, `missing_container` and `_hidden`, across a three-level class
-hierarchy. After the change:
+hierarchy. After the change (landed in PR 2; it keeps the name Destination,
+which is the CONTEXT.md term):
 
 ```python
-class Store(Protocol):
-    def read(self, key: Key) -> bytes | None: ...
-    def write(self, key: Key, data: bytes) -> None: ...
-    def delete(self, key: Key) -> bool: ...
-    def list(self, prefix: str) -> list[Key]: ...
+class Destination(Protocol):
+    def describe(self) -> str: ...
+    def read(self, key: str) -> bytes | None: ...
+    def write(self, key: str, data: bytes) -> None: ...
+    def delete(self, key: str) -> bool: ...
+    def list(self, prefix: str = "") -> list[Key]: ...
 ```
 
-`Key` is a `NewType` that only `Key.parse` returns, so a validated key is a
-type rather than a convention. The implementations are `DirStore`,
-`GitStore(DirStore)` and `RcloneStore`. The local walk keeps its race-proof
-`openat` + `O_NOFOLLOW` descent, because a write through a planted symlink
-would put ciphertext over a file outside the root. It shrinks to one
-`_descend` function.
+`Key` is a `NewType` that `parse_key` returns. Each type checks its key itself,
+so a bad key is refused however it arrives. The implementations are
+`DirectoryDestination`, `GitDestination` (which holds a `DirectoryDestination`
+for its clone rather than subclassing one) and `RcloneDestination`. The probe's
+two type-specific questions are module functions that ask `isinstance`. The
+local walk keeps its race-proof `openat` + `O_NOFOLLOW` descent, because a
+write through a planted symlink would put ciphertext over a file outside the
+root. It is one `_descend` function, POSIX only.
 
 ### 8. The ownership family in fs.py → `fs.write` returning a result
 
@@ -242,8 +246,9 @@ landed before the first published version (#30). So these go:
 | `fs.py` | read/write/walk, ~/.carryon guard, symlink ownership, backups | 200 |
 | `rekey.py` | canonical/expand, `--map` | 120 |
 | `crypto.py`, `keyring.py`, `secrets.py` | as now, typed | 300 |
-| `store.py` | `Store` Protocol, `Key`, dir/git/rclone, probe | 450 |
-| `archive.py` | Index load/save, object put/get with verification, tar | 200 |
+| `destinations/` | `Destination` Protocol, `Key`, dir/git/rclone, `from_spec` | 760 |
+| `archive.py` | `Index` parse/load/save, object put/get, probe, Setup objects | 385 |
+| `tars.py` | pack, read as input, unpack | 110 |
 | `history.py` | discovery for the two layouts, `Tree`, `verdict`, land | 350 |
 | `setup.py` | collect, neutralise, restore, partial merge, capture | 400 |
 | `report.py` | `Outcome` union, render | 150 |
@@ -324,9 +329,12 @@ parsers. Tests on wording and on private functions go.
    its parser; `adapters.py`; `fs.py`; `text.py`. Callers move onto them.
    `lock.py` moves onto `fs.py`. All five join the gate. Fixes the half of #50
    that `fs.py` takes over: `is_dir()` swallowing `ENAMETOOLONG`.
-2. **Stores.** `store.py` and `archive.py`, with one verification rule, and
-   the `Index` parser.
-3. **History.** `Tree`, `verdict`, `State` and its parser, push and pull for the History,
+2. **Destinations.** `destinations/`, `archive.py` with the typed `Index`
+   and its parser, and `tars.py`. Index entries stay JSON objects until the
+   History and Setup engines type them; the one verification rule
+   (abstraction 2) lands with the History, where the checks it replaces are.
+3. **History.** `Tree`, `verdict`, `State` and its parser, the one
+   verification rule, typed Session and project entries, push and pull for the History,
    `report.py`. The lock wraps the new push from the Index read to the seal.
    Whatever is left of #50 in discovery gets fixed here, and CI adds Python
    3.14 to the matrix.
@@ -339,7 +347,8 @@ parsers. Tests on wording and on private functions go.
 
 Each PR deletes the tests for what it replaced and adds the behaviour tests
 that cover it. `tests/test_hooks.py` runs the real CLI as a subprocess, and it
-passes unchanged through every PR:
+passes through every PR (PR 2 changed one line of its helper, which reads the
+Index's `sessions` as an attribute now):
 
 - a session end returns in under 1.5s and the History lands
 - a typed push waits for the lock, then names it

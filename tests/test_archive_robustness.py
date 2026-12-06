@@ -61,6 +61,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      history, keyring, rekey, status, sync)
 from carryon.model import Config, parse_config  # noqa: E402
@@ -178,7 +179,8 @@ def seal_index(dest, master, index) -> None:
     version, or one that came back damaged. So the bytes are sealed here the
     way that Archive's bytes arrive, revision and all.
     """
-    index["revision"] = archive.index_revision(index) + 1
+    index = {**index.extra, "revision": index.revision + 1, "sessions": index.sessions,
+             "projects": index.projects, "setups": index.setups}
     raw = json.dumps(index, sort_keys=True,
                      separators=(",", ":")).encode("utf-8")
     dest.write(archive.INDEX_KEY,
@@ -200,7 +202,7 @@ def tamper_index(archived, edit) -> None:
 def project_key(archived) -> str:
     """The projects catalogue's one key: the residue's cwd, machine-neutral."""
     _dest, _master, index = open_archive(archived)
-    keys = sorted(index["projects"])
+    keys = sorted(index.projects)
     assert len(keys) == 1, "the fixture pushed no project residue"
     return keys[0]
 
@@ -219,7 +221,7 @@ def damage_object(archived, catalogue, key, plaintext=NOT_A_TAR,
     these before the reader under test is reached. Returns the object's key.
     """
     dest, master, index = open_archive(archived)
-    entry = index[catalogue][key]
+    entry = index.catalogue(catalogue)[key]
     label = (archive.session_label(key) if catalogue == "sessions"
              else archive.project_label(key))
     dest.write(entry["object"], crypto.seal(plaintext, master, label))
@@ -238,10 +240,10 @@ def clone_session(archived, new_uuid, source=U1) -> None:
     integrity check would prove nothing about that.
     """
     dest, master, index = open_archive(archived)
-    meta = dict(index["sessions"][source])
+    meta = dict(index.sessions[source])
     tar = archive.get_session(dest, master, source, meta["object"])
     archive.put_session(dest, master, new_uuid, tar, meta)
-    index["sessions"][new_uuid] = meta
+    index.sessions[new_uuid] = meta
     archive.save_index(dest, master, index)
 
 
@@ -261,7 +263,7 @@ def extend_session(home, uuid, proj) -> None:
 
 # --- 1. the catalogue key, which nothing has ever asked about ----------------
 #
-# archive._validated descends from the catalogue to the entry to the fields a
+# archive.parse_index descends from the catalogue to the entry to the fields a
 # leg indexes out of an entry. The key those entries hang from was never in
 # scope, and it is not a lesser string than the fields beside it: it seals the
 # object (session_label, project_label), it names it (hmac_name), and a
@@ -289,8 +291,8 @@ def test_a_session_key_this_machine_cannot_spell_is_refused_by_name(
     sentence: the cure is to push a fresh Index, and a traceback names none.
     """
     bad = LONE_SURROGATE + "-x"
-    tamper_index(archived, lambda index: index["sessions"].update(
-        {bad: dict(index["sessions"][U1])}))
+    tamper_index(archived, lambda index: index.sessions.update(
+        {bad: dict(index.sessions[U1])}))
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
@@ -310,8 +312,8 @@ def test_an_unreadable_index_entry_is_named_by_status_and_push(
     """The same entry, in each command's words: status leaves it out of its
     counts, push carries it through the Index it seals."""
     bad = LONE_SURROGATE + "-x"
-    tamper_index(archived, lambda index: index["sessions"].update(
-        {bad: dict(index["sessions"][U1])}))
+    tamper_index(archived, lambda index: index.sessions.update(
+        {bad: dict(index.sessions[U1])}))
     capsys.readouterr()
 
     assert status.run(ns(), archived.home_a) == 0
@@ -332,8 +334,8 @@ def test_a_project_key_this_machine_cannot_spell_is_refused_by_name(
     and it lands even later in the pull: the residue loop runs after every
     Session has been restored."""
     bad = "~/" + LONE_SURROGATE
-    tamper_index(archived, lambda index: index["projects"].update(
-        {bad: dict(index["projects"][sorted(index["projects"])[0]])}))
+    tamper_index(archived, lambda index: index.projects.update(
+        {bad: dict(index.projects[sorted(index.projects)[0]])}))
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
@@ -364,18 +366,18 @@ def test_a_session_key_that_is_not_a_path_component_is_refused(archived, bad):
         conflicts = archived.home_b / ".carryon" / "conflicts"
         assert str(conflicts) not in str((conflicts / bad).resolve()), \
             "this key is meant to escape carryon's own state"
-    index["sessions"][bad] = dict(index["sessions"][U1])
+    index.sessions[bad] = dict(index.sessions[U1])
     seal_index(dest, master, index)
 
     opened = archive.load_index(dest, master)
 
-    assert bad not in opened["sessions"], \
+    assert bad not in opened.sessions, \
         "a key no path can be built from reached the catalogue the legs read"
     assert [r.key for r in opened.refused] == [bad], \
         "the key was dropped without being named, which is a Session quietly "\
         "missing from every later pull"
     assert opened.refused[0].catalogue == "sessions"
-    assert sorted(opened["sessions"]) == [U1, U2], \
+    assert sorted(opened.sessions) == [U1, U2], \
         "the entries beside it went with it"
 
 
@@ -402,20 +404,20 @@ def test_a_setups_key_this_machine_cannot_spell_is_refused(archived):
     label strictly.
 
     Not reachable end to end today, and that is the point rather than an
-    excuse: what stops it is require_key refusing an un-encodable name in the
+    excuse: what stops it is parse_key refusing an un-encodable name in the
     Destination's listing, one module over, so the Index key only ever gets
     that far by matching one. A rule that holds because a different module
     happens to enforce it is the shape this whole round is about.
     """
     dest, master, index = open_archive(archived)
-    index["setups"][LONE_SURROGATE] = dict(index["setups"]["machine-a"])
+    index.setups[LONE_SURROGATE] = dict(index.setups["machine-a"])
     seal_index(dest, master, index)
 
     opened = archive.load_index(dest, master)
 
     assert [r.key for r in opened.refused] == [LONE_SURROGATE]
     assert opened.refused[0].catalogue == "setups"
-    assert "machine-a" in opened["setups"], \
+    assert "machine-a" in opened.setups, \
         "the machine that really did push a Setup lost its vouching too"
 
 
@@ -424,7 +426,7 @@ def test_an_index_carryon_itself_wrote_still_opens(archived):
     an ordinary Archive has to pass it unchanged."""
     dest, master, index = open_archive(archived)
 
-    assert sorted(index["sessions"]) == [U1, U2]
+    assert sorted(index.sessions) == [U1, U2]
     assert sync.push(ns(apply=True), archived.home_a) == 0
 
 
@@ -494,7 +496,7 @@ def test_a_stored_session_that_is_not_a_tar_is_refused_on_the_push_leg(
         "the Session it could not compare against went unnamed"
     dest, master, index = open_archive(archived)
     assert archive.get_session(dest, master, U2,
-                               index["sessions"][U2]["object"]) == NOT_A_TAR, \
+                               index.sessions[U2]["object"]) == NOT_A_TAR, \
         "the push overwrote an object it could not compare against"
 
 
@@ -777,7 +779,7 @@ def test_a_local_filename_cannot_seal_an_index_nobody_can_open(
 
     index = index_of(home, dest_spec)
 
-    assert sorted(index["sessions"]) == [U1, U2], \
+    assert sorted(index.sessions) == [U1, U2], \
         "a name carryon cannot use became a catalogue key"
     assert name in out, "the Session that was not carried went unnamed"
     assert sync.push(ns(apply=True), home) == 0, \
@@ -794,7 +796,7 @@ def test_a_local_filename_holding_a_backslash_is_carried_like_any_other(
     """The other half of the same fix, and the reason it is not just a matter
     of moving the check.
 
-    The key check refused '\\\\' as well, borrowed from require_key one module
+    The key check refused '\\\\' as well, borrowed from parse_key one module
     over - where it is right, because a Destination key must not hold one.
     Applied to a LOCAL path component it is simply wrong: 'a\\\\b' is a name a
     directory can be called on macOS and on Linux, so a user with such a file
@@ -804,7 +806,7 @@ def test_a_local_filename_holding_a_backslash_is_carried_like_any_other(
     home, dest_spec, out = pushed_from(
         tmp_path, capsys, lambda h: plant_main(h, PROJ_ONE, "a\\b.jsonl"))
 
-    assert sorted(index_of(home, dest_spec)["sessions"]) == \
+    assert sorted(index_of(home, dest_spec).sessions) == \
         sorted([U1, U2, "a\\b"]), "an ordinary local filename was not carried"
 
     home_b = build_home_b(tmp_path)
@@ -826,13 +828,13 @@ def test_carryon_will_not_seal_an_index_it_could_not_open_again(archived):
     the difference between one failed push and an Archive nobody can open.
     """
     dest, master, index = open_archive(archived)
-    index["sessions"][".."] = dict(index["sessions"][U1])
+    index.sessions[".."] = dict(index.sessions[U1])
 
     with pytest.raises(SystemExit) as exc:
         archive.save_index(dest, master, index)
 
     assert "sessions" in str(exc.value), "the refusal does not name the key"
-    assert sorted(archive.load_index(dest, master)["sessions"]) == [U1, U2], \
+    assert sorted(archive.load_index(dest, master).sessions) == [U1, U2], \
         "the Index that was already there did not survive the refused write"
 
 
@@ -962,7 +964,7 @@ def test_a_stored_member_that_escapes_is_refused_on_the_push_leg_too(
         "the skip was decided by comparing against a member carryon refuses"
     dest, master, index = open_archive(archived)
     assert archive.get_session(dest, master, U2,
-                               index["sessions"][U2]["object"]) == bad, \
+                               index.sessions[U2]["object"]) == bad, \
         "the push overwrote an object it could not compare against"
 
 
@@ -1023,7 +1025,7 @@ def test_a_stored_member_whose_name_holds_a_nul_is_refused(archived, capsys):
     traceback out of the pull with the Session's first member already written,
     where the two beside it were at least a sentence. (The writer is
     fs.write_owned now and takes ValueError with the rest; what refuses
-    a NUL is still archive.member_refusal, before a member is handed out.)"""
+    a NUL is still tars.member_refusal, before a member is handed out.)"""
     damage_object(archived, "sessions", U2,
                   plaintext=tar_with_a_nul_in_a_member_name(U2))
 
@@ -1075,15 +1077,15 @@ def test_a_push_carries_forward_the_record_it_could_not_read(archived):
     """
     bad = LONE_SURROGATE + "-x"
     dest, master, index = open_archive(archived)
-    index["sessions"][bad] = dict(index["sessions"][U1])
+    index.sessions[bad] = dict(index.sessions[U1])
     seal_index(dest, master, index)
 
     opened = archive.load_index(dest, master)
-    assert bad not in opened["sessions"], "the record was not set aside"
+    assert bad not in opened.sessions, "the record was not set aside"
     archive.save_index(dest, master, opened)
 
     written = stored_index(dest, master)
-    assert written["sessions"][bad] == index["sessions"][bad], \
+    assert written["sessions"][bad] == index.sessions[bad], \
         "a push deleted the record it had just declined to read"
     assert sorted(written["sessions"]) == sorted([U1, U2, bad])
     reopened = archive.load_index(dest, master)
@@ -1102,13 +1104,13 @@ def test_a_fresh_entry_wins_over_the_record_it_replaces(archived):
     one back on top would make the cure a no-op for ever.
     """
     dest, master, index = open_archive(archived)
-    index["sessions"][U2] = ["not an object"]
+    index.sessions[U2] = ["not an object"]
     seal_index(dest, master, index)
 
     opened = archive.load_index(dest, master)
-    assert list(opened["sessions"]) == [U1], \
+    assert list(opened.sessions) == [U1], \
         "the damaged entry was not set aside"
-    opened["sessions"][U2] = {"agent": "claude-code", "cwd": "~/code/two",
+    opened.sessions[U2] = {"agent": "claude-code", "cwd": "~/code/two",
                               "tree_hash": "fresh", "object": "x"}
     archive.save_index(dest, master, opened)
 
@@ -1132,7 +1134,7 @@ def test_a_residue_record_this_machine_cannot_read_is_never_overwritten(
     never saw.
     """
     cwd = project_key(archived)
-    tamper_index(archived, lambda index: index["projects"].update(
+    tamper_index(archived, lambda index: index.projects.update(
         {cwd: ["not an object"]}))
     memory = (archived.home_a / ".claude" / "projects"
               / rekey.encode_project_dir(str(archived.home_a / PROJ_TWO))

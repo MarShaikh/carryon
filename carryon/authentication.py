@@ -42,9 +42,7 @@ def _index_setup_entry(index, machine: str) -> dict:
     """
     if index is None:
         return {}
-    entries = index.get("setups")
-    entry = entries.get(machine) if isinstance(entries, dict) else None
-    return entry if isinstance(entry, dict) else {}
+    return index.setups.get(machine, {})
 
 
 def _stale_stamp(stamped, entry) -> bool:

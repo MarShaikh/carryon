@@ -96,7 +96,7 @@ from .setup_in import (_declared_paths, _restore_setup_item,  # noqa: F401
                        _setup_target, _setup_writes)
 from .setup_out import (_canon_home, _home_forms,  # noqa: F401
                         _neutralise_manifest, _neutralise_staged_setup,
-                        _note_plaintext_removed, _push_partial_setup)
+                        _push_partial_setup)
 from .stored_setup import (_choose_setup_source,  # noqa: F401
                            _index_setup_names, _machine_name_refusal,
                            _no_setup_source_note, _setup_catalogue,
@@ -515,7 +515,7 @@ def _recover(args, home) -> int:
             f"refusing to recover: {removed}\nRestore an earlier copy of the "
             "Archive (a git Destination keeps one in its history), then run "
             "`carryon init --recover` again. Nothing was stored.")
-    if archive.index_is_absent(index):
+    if index.absent:
         if archive.occupied(dest):
             raise SystemExit(
                 f"there is no Index at {dest.describe()}, but there are "
@@ -535,7 +535,7 @@ def _recover(args, home) -> int:
     _warn_on_rollback(home, spec, index)
 
     _take_key(home, cfg, kept, spec, machine, master,
-              archive.index_revision(index),
+              index.revision,
               getattr(args, "key_file", False))
     choosing.report(dest)
     print(f"recovered as {machine!r}: this machine opens the Archive again")
@@ -643,7 +643,7 @@ def _join(args, home) -> int:
     # there, and so does this (review finding 1), rather than leave the
     # next push to be the first to say so.
     revision = payload["index_revision"]
-    _warn_on_rollback(home, spec, {"revision": revision})
+    _warn_on_rollback(home, spec, archive.Index(revision=revision))
     _take_key(home, cfg, kept, spec, machine, payload["master_key"], revision,
               getattr(args, "key_file", False))
     choosing.report(dest)
@@ -725,7 +725,7 @@ def _push(args, home, held) -> int:
     # Index this machine has already seen past destroys catalogue entries
     # rather than merely hiding them.
     index = archive.load_index(dest, master)
-    index_refused = archive.index_refusals(index)
+    index_refused = index.refused
     # A record load_index set aside is still a record: the Archive holds a
     # Session, and the entry describing it is the thing this machine could not
     # read. Taking that for 'no entry' would put the Session down the branch
@@ -752,7 +752,7 @@ def _push(args, home, held) -> int:
         # this Destination' and it has, whether or not this push turns out
         # to change anything worth sealing.
         _record_revision(home, cfg.destination,
-                         archive.index_revision(index))
+                         index.revision)
     else:
         note = (_index_removed_note(home, cfg.destination, index)
                 or _rollback_note(home, cfg.destination, index))
@@ -823,9 +823,7 @@ def _push(args, home, held) -> int:
                     # together in one object (ADR-0014).
                     (staging / archive.SETUP_STAMP_NAME).write_bytes(
                         archive.stamp_bytes(now, setup_stamp))
-                    _note_plaintext_removed(
-                        machine,
-                        archive.put_setup(dest, master, machine, staging))
+                    archive.put_setup(dest, master, machine, staging)
                 else:
                     # A partial Setup overlays rather than mirrors, so the
                     # items not selected this time survive in the Archive -
@@ -881,7 +879,7 @@ def _push(args, home, held) -> int:
                 session_skips.append((label, UNREADABLE_RECORD))
                 continue
             main_bytes = members.get(session.main_path, b"")
-            entry = index.get("sessions", {}).get(session.uuid)
+            entry = index.sessions.get(session.uuid)
             if isinstance(entry, dict):
                 # The Archive already holds a different version of this
                 # Session, so ADR-0002's rule decides who wins - in the dry
@@ -916,7 +914,7 @@ def _push(args, home, held) -> int:
                 "pushed_at": now,
             }
             archive.put_session(dest, master, session.uuid, tar_bytes, meta)
-            index["sessions"][session.uuid] = meta
+            index.sessions[session.uuid] = meta
             index_changed = True
 
         for residue in found.residues:
@@ -937,7 +935,7 @@ def _push(args, home, held) -> int:
                 residues_skipped += 1
                 residue_skips.append((printable(cwd), UNREADABLE_RECORD))
                 continue
-            entry = index["projects"].get(cwd)
+            entry = index.projects.get(cwd)
             if entry is not None and entry.get("tree_hash") == th:
                 residues_unchanged += 1
                 # The same tree on both sides is an agreement about every
@@ -984,7 +982,7 @@ def _push(args, home, held) -> int:
             meta = {"agent": residue.agent, "machine": machine,
                     "tree_hash": _members_hash(packed), "pushed_at": now}
             archive.put_project(dest, master, cwd, tar_bytes, meta)
-            index["projects"][cwd] = meta
+            index.projects[cwd] = meta
             index_changed = True
             agreed_bases[cwd] = packed
 
@@ -992,12 +990,12 @@ def _push(args, home, held) -> int:
         # The seal already says a key holder wrote this Setup (ADR-0014).
         # What the Index has to carry is the question no seal answers: WHICH
         # of the Setups that open is the current one.
-        index["setups"][machine] = {"pushed_at": now, "stamp": setup_stamp}
+        index.setups[machine] = {"pushed_at": now, "stamp": setup_stamp}
         index_changed = True
     if apply and index_changed:
         archive.save_index(dest, master, index)
         _record_revision(home, cfg.destination,
-                         archive.index_revision(index))
+                         index.revision)
     if apply and setup_pushed:
         # After the Index is sealed, so the mark never names a stamp the
         # Index does not. A partial Setup sealed a new stamp over part of
@@ -1301,7 +1299,7 @@ def pull(args, home) -> int:
         # A dry run is a plan and writes nothing under $HOME, high-water
         # mark included; it still reads the mark to warn.
         _record_revision(home, cfg.destination,
-                         archive.index_revision(index))
+                         index.revision)
 
     effective = _effective_adapters(cfg, home)
     # A pull not asked for the History reads none of it, here or from the
@@ -1351,7 +1349,7 @@ def pull(args, home) -> int:
     _history_catalogues = ("sessions", "projects")
     unreadable_entries = [
         (refusal.key, refusal.why)
-        for refusal in archive.index_refusals(index)
+        for refusal in index.refused
         if (do_history if refusal.catalogue in _history_catalogues
             else bool(setup_categories))]
     unrestorable += unreadable_entries
@@ -1369,8 +1367,8 @@ def pull(args, home) -> int:
         rk_bare += landed.bare
         rk_non_utf8 += landed.non_utf8
 
-    for uuid in sorted(index.get("sessions", {}) if do_history else ()):
-        meta = index["sessions"][uuid]
+    for uuid in sorted(index.sessions if do_history else ()):
+        meta = index.sessions[uuid]
         agent = meta.get("agent", "")
         if agent not in effective:
             unrestorable.append((uuid, f"no adapter for agent {agent!r}"))
@@ -1396,7 +1394,7 @@ def pull(args, home) -> int:
                 try:
                     # .get, not a subscript: the Index is sealed, so a key
                     # holder wrote it - and a carryon that wrote a shape this
-                    # one does not know is exactly the case archive._validated
+                    # one does not know is exactly the case archive.parse_index
                     # is written for. _get_object refuses a field that is not
                     # a key by name; a KeyError here was a traceback out of a
                     # pull that had already written to $HOME.
@@ -1582,8 +1580,8 @@ def pull(args, home) -> int:
     local_residues = {_canon_home(r.cwd, home): r
                       for r in (local.residues if local is not None else ())
                       if r.cwd}
-    for cwd in sorted(index.get("projects", {}) if do_history else ()):
-        meta = index["projects"][cwd]
+    for cwd in sorted(index.projects if do_history else ()):
+        meta = index.projects[cwd]
         agent = meta.get("agent", "")
         if agent not in effective:
             unrestorable.append((cwd, f"no adapter for agent {agent!r}"))
@@ -1618,7 +1616,7 @@ def pull(args, home) -> int:
                 continue
         root = _restore_root(agent, cwd, effective, home, maps)
         # printable, because `cwd` is a key out of the Index's projects
-        # catalogue: archive._validated proves it is a string this machine can
+        # catalogue: archive.parse_index proves it is a string this machine can
         # spell and asks no more than that, since a cwd is an absolute path
         # and not a name a report can take verbatim.
         # Union per file (ADR-0002).
@@ -1733,7 +1731,7 @@ def pull(args, home) -> int:
             # the report.
             setups_unreachable = str(exc)
         index_names = _index_setup_names(index)
-        index_absent = archive.index_is_absent(index)
+        index_absent = index.absent
         source, ignored = _choose_setup_source(setups)
         if setups_unreachable is not None:
             source = None
@@ -2168,9 +2166,9 @@ def _pair(home, cfg, dest, master) -> int:
     # this machine has never seen an Index here, or there is one to read.
     index = archive.load_index(dest, master)
     _refuse_on_index_removal(home, spec, index, "pair")
-    if archive.index_is_absent(index):
+    if index.absent:
         archive.save_index(dest, master, index)
-    revision = archive.index_revision(index)
+    revision = index.revision
     _record_revision(home, spec, revision)
 
     code = new_pairing_code()

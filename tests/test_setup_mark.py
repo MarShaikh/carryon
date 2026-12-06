@@ -43,7 +43,7 @@ def mark(home, spec):
 def index_stamp(home, spec, machine) -> str:
     index = archive.load_index(DirectoryDestination(pathlib.Path(spec)),
                                keyring.fetch_master(home=home))
-    return index["setups"][machine]["stamp"]
+    return index.setups[machine]["stamp"]
 
 
 def here(home) -> str:

@@ -162,7 +162,7 @@ def _record_revision(home, spec: str, revision: int) -> None:
 def _rollback_note(home, spec: str, index: dict):
     """How far the Archive has gone backwards, as prose, or None."""
     seen = _seen_revision(home, spec)
-    now = archive.index_revision(index)
+    now = index.revision
     if not seen or now >= seen:
         return None
     return (f"the Archive's Index is at revision {now}, but this machine has "
@@ -187,7 +187,7 @@ def _index_removed_note(home, spec: str, index: dict):
     to the Destination cannot compose: they can delete every object under
     carryon/, and none of that reaches $HOME.
     """
-    if not archive.index_is_absent(index):
+    if not index.absent:
         return None
     seen = _seen_revision(home, spec)
     if not seen:

@@ -40,6 +40,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import (archive, cli, config, crypto, history,  # noqa: E402
                      keyring, layout, rekey, sync)
 from carryon.model import Config  # noqa: E402
@@ -360,7 +361,7 @@ def test_a_whole_journey_runs_against_an_rclone_remote(rclone_journey, capsys):
 # --- what a verb answers is the remote's word, not carryon's ------------------
 #
 # Every other Destination type answers "there is nothing here" with a syscall
-# that also says why not: LocalTreeDestination separates ENOENT/ENOTDIR from
+# that also says why not: DirectoryDestination separates ENOENT/ENOTDIR from
 # every other errno and reports the rest, and GitDestination answers a dead
 # remote with SystemExit, which sync catches by name. rclone answered every
 # non-zero exit of every verb the same way - absent, empty, nothing to say -
@@ -408,7 +409,7 @@ def stored_setup_text(fake, home, machine, member: str) -> str:
             / f"{machine}.tar.enc").read_bytes()
     plain = crypto.unseal(blob, keyring.fetch_master(home=home),
                           archive.setup_label(machine))
-    for name, data in archive.tar_members(plain):
+    for name, data in tars.tar_members(plain):
         if name == member:
             return data.decode("utf-8")
     raise AssertionError(

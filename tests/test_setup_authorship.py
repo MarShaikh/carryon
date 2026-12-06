@@ -254,7 +254,7 @@ def test_the_catalogue_reports_the_time_the_index_vouches_for(paired, capsys):
     setups, _ = sync._setup_catalogue(dest, index)
 
     assert setups["machine-a"]["pushed_at"] == \
-        index["setups"]["machine-a"]["pushed_at"]
+        index.setups["machine-a"]["pushed_at"]
     assert setups["machine-a"]["pushed_at"] != "9999-12-31T23:59:59Z"
 
 

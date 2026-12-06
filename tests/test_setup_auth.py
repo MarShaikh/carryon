@@ -31,6 +31,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import archive, crypto, keyring, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_SETTINGS, SETUP_CATEGORIES,
@@ -79,7 +80,7 @@ def test_an_attacker_authored_setup_does_not_open(paired, capsys):
     """What replacing the Setup looks like now. The attacker can build a
     perfectly well-formed tar holding a malicious settings.json - it is just
     a tar - and they cannot seal it, so it never becomes a Setup."""
-    evil = archive.pack([("MANIFEST.json", b"{}"),
+    evil = tars.pack([("MANIFEST.json", b"{}"),
                          ("claude/settings.json", EVIL_SETTINGS.encode())])
     stored_object(paired.dest_root).write_bytes(evil)
 
@@ -95,7 +96,7 @@ def test_a_setup_sealed_under_the_attackers_own_key_does_not_open(
     """The same attack by someone who knows how carryon seals things. Sealing
     is not the question - sealing UNDER THIS ARCHIVE'S KEY is, and that is the
     one thing they do not have."""
-    evil = archive.pack([("claude/settings.json", EVIL_SETTINGS.encode())])
+    evil = tars.pack([("claude/settings.json", EVIL_SETTINGS.encode())])
     stored_object(paired.dest_root).write_bytes(
         crypto.seal(evil, b"\x99" * 32, archive.setup_label("machine-a")))
 
@@ -253,32 +254,6 @@ def test_a_first_partial_push_still_writes_what_it_captured(tmp_path,
 
     assert "nothing to overlay onto" in capsys.readouterr().out
     assert stored_object(tmp_path / "archive").exists()
-
-
-def test_a_push_removes_a_plaintext_setup_left_from_before_sealing(paired,
-                                                                   capsys):
-    """An Archive pushed before ADR-0014 holds this machine's Setup as a
-    plaintext tree under setups/<machine>/. The sealed object does not
-    replace it, because it is written at a different key, so the push has to
-    remove it - otherwise the Setup ADR-0014 exists to hide stays readable at
-    the Destination for good. A neighbour's tree is not this push's to touch.
-    """
-    root = paired.dest_root / "carryon" / "setups"
-    mine = root / "machine-a" / "claude" / "settings.json"
-    other = root / "machine-z" / "claude" / "settings.json"
-    for path in (mine, other):
-        path.parent.mkdir(parents=True)
-        path.write_text('{"env": {"ANTHROPIC_API_KEY": "sk-ant-old"}}')
-
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES),
-                     paired.home_a) == 0
-    out = capsys.readouterr().out
-
-    assert not mine.exists(), "the plaintext Setup is still at the Destination"
-    assert "unencrypted Setup file(s) an older carryon left under " in out, \
-        "the push removed files without saying so"
-    assert other.exists(), "a push removed another machine's files"
-    assert stored_object(paired.dest_root).exists()
 
 
 # --- the honest path still works ---------------------------------------------

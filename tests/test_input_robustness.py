@@ -35,6 +35,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      keyring, rekey, restore, sync)
@@ -302,7 +303,7 @@ def test_an_index_cwd_that_is_not_a_string_is_refused_before_the_pull_writes(
     non-string passes. AttributeError then comes out of unpack_session, mid
     pull, after earlier Sessions have already landed in $HOME.
 
-    archive._validated proves the entry is an object one level above this and
+    archive.parse_index proves the entry is an object one level above this and
     stops there, so the refusal belongs there too: the Index is read before a
     pull writes anything, which is the difference between a sentence and a
     half-restored home.
@@ -312,7 +313,7 @@ def test_an_index_cwd_that_is_not_a_string_is_refused_before_the_pull_writes(
     can expand says nothing about the Session beside it, so U1 lands and U2 is
     named - the remedy the size of the damage.
     """
-    tamper_index(archived, lambda index: index["sessions"][U2].update(
+    tamper_index(archived, lambda index: index.sessions[U2].update(
         {"cwd": ["not", "a", "string"]}))
 
         # Flagged, not raised: a finished pull reports its shortfall
@@ -346,7 +347,7 @@ def test_an_index_main_path_that_is_not_a_string_is_refused_on_the_pull_leg(
     about a Session the Archive is serving perfectly well. Neither is a
     decision this code made.
     """
-    tamper_index(archived, lambda index: index["sessions"][U2].update(
+    tamper_index(archived, lambda index: index.sessions[U2].update(
         {"main_path": 17}))
 
         # Flagged, not raised: a finished pull reports its shortfall
@@ -378,7 +379,7 @@ def test_an_index_main_path_that_is_not_a_string_is_refused_on_the_push_leg(
                / rekey.encode_project_dir(str(archived.home_a / PROJ_TWO)))
     with (project / (U2 + ".jsonl")).open("a") as fh:
         fh.write(jline({"type": "user", "text": "one more turn"}))
-    tamper_index(archived, lambda index: index["sessions"][U2].update(
+    tamper_index(archived, lambda index: index.sessions[U2].update(
         {"main_path": 17}))
     master = keyring.fetch_master(home=archived.home_a)
     dest = destinations.from_spec(archived.dest_spec, archived.home_a)
@@ -402,7 +403,7 @@ def test_an_index_agent_that_is_not_a_string_is_refused_rather_than_raised(
     and an unhashable value raises TypeError there, before any adapter is
     consulted. Guarded in the same place as its two neighbours rather than at
     each of its four uses, which is the omission that left the other two."""
-    tamper_index(archived, lambda index: index["sessions"][U2].update(
+    tamper_index(archived, lambda index: index.sessions[U2].update(
         {"agent": ["claude-code"]}))
 
         # Flagged, not raised: a finished pull reports its shortfall
@@ -453,7 +454,7 @@ def test_an_index_entry_this_carryon_never_wrote_still_pulls(archived, capsys):
     An entry carrying a key this carryon does not know, and leaving out one
     it does, restores exactly as before - the guard is about the fields both
     legs then index out of, not about the shape as a whole."""
-    tamper_index(archived, lambda index: index["sessions"][U2].update(
+    tamper_index(archived, lambda index: index.sessions[U2].update(
         {"pushed_by": {"future": True}, "main_size": None}))
 
     assert sync.pull(ns(apply=True), archived.home_b) == 0
@@ -609,7 +610,7 @@ def packed_members(tmp_path, tree) -> list:
     blob = dest.read(archive.setup_key("drift"))
     plain = crypto.unseal(blob, bytes(range(32)),
                           archive.setup_label("drift"))
-    return sorted(name for name, _data in archive.tar_members(plain))
+    return sorted(name for name, _data in tars.tar_members(plain))
 
 
 def test_tree_hash_does_not_follow_a_symlink(tmp_path):
@@ -634,7 +635,7 @@ def test_tree_hash_does_not_follow_a_symlink(tmp_path):
     (linked / "main.jsonl").write_text("line\n")
     (linked / "stolen.txt").symlink_to(secret)
 
-    assert archive.tree_hash(linked) == archive.tree_hash(plain), \
+    assert tars.tree_hash(linked) == tars.tree_hash(plain), \
         "tree_hash read through a symlink the sibling walk excludes"
     assert packed_members(tmp_path, linked) == ["main.jsonl"], \
         "the sibling walk this one is measured against has drifted"
@@ -659,14 +660,14 @@ def test_tree_hash_does_not_read_through_a_link_to_an_unreadable_file(
     (linked / "stolen.txt").symlink_to(secret)
 
     try:
-        digest = archive.tree_hash(linked)
+        digest = tars.tree_hash(linked)
     finally:
         secret.chmod(0o600)
 
     plain = tmp_path / "plain"
     plain.mkdir()
     (plain / "main.jsonl").write_text("line\n")
-    assert digest == archive.tree_hash(plain)
+    assert digest == tars.tree_hash(plain)
 
 
 # --- 6. the re-keying itself, on an ordinary Transcript ----------------------
@@ -863,7 +864,7 @@ def test_a_session_uuid_a_filename_can_hold_is_escaped_in_the_report(
     may hold an ESC - the character that starts a CSI sequence - as readily as
     a hex digit. It travels into the Index as a catalogue key, and every
     machine that pulls prints it: `new <uuid> (<agent>)`, `keep`, `conflict`,
-    `?? <uuid>: <why>`. archive._validated proves an Index entry's fields are
+    `?? <uuid>: <why>`. archive.parse_index proves an Index entry's fields are
     strings and asks nothing about whether this machine can say them, which is
     what `printable` exists for and what ADR-0009's report lines depend on -
     an unescaped name writes its own lines into the report meant to name it,

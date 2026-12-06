@@ -123,7 +123,7 @@ def open_archive(p):
 def stored_memory(p) -> dict:
     """{member name: text} of the one project residue the Archive holds."""
     dest, master, index = open_archive(p)
-    (cwd, meta), = index["projects"].items()
+    (cwd, meta), = index.projects.items()
     tar = archive.get_project(dest, master, cwd, meta["object"])
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         return {m.name: t.extractfile(m).read().decode()
@@ -133,7 +133,7 @@ def stored_memory(p) -> dict:
 def residue_object(p) -> tuple:
     """(object key, sealed blob) of the stored residue."""
     dest, _master, index = open_archive(p)
-    (_cwd, meta), = index["projects"].items()
+    (_cwd, meta), = index.projects.items()
     return meta["object"], dest.read(meta["object"])
 
 

@@ -32,7 +32,7 @@ import hashlib
 import pathlib
 from typing import NamedTuple
 
-from . import fs, archive, config, history
+from . import fs, archive, tars, config, history
 from . import bases as bases_mod
 from .text import printable
 from .setup_in import _backed_up
@@ -288,7 +288,7 @@ def _stored_members(tar_bytes, what=None) -> dict:
     _canonical_members.
 
     ObjectRefused when the plaintext is not a tar, like every other reader of
-    one: archive.tar_members carries the whole of that rule, and this spells
+    one: tars.tar_members carries the whole of that rule, and this spells
     no open of its own.
 
     Called at every fetch site on both legs, which makes it the moment an
@@ -300,7 +300,7 @@ def _stored_members(tar_bytes, what=None) -> dict:
     that WRITE, the same refusal arrives mid-walk, with part of a Session
     already laid down in $HOME.
     """
-    return dict(archive.tar_members(tar_bytes, what))
+    return dict(tars.tar_members(tar_bytes, what))
 
 
 def _main_mismatch(stored: dict, meta):
@@ -323,7 +323,7 @@ def _main_mismatch(stored: dict, meta):
     which is how a second bare tarfile.open came to sit on both legs.
 
     `main_path` is the Index's, on both legs, and that it is a string is
-    archive._validated's promise - made once where the Index is opened rather
+    archive.parse_index's promise - made once where the Index is opened rather
     than at each of the places that index it out.
     """
     main_path = meta.get("main_path")
@@ -351,7 +351,7 @@ def _main_mismatch(stored: dict, meta):
 def _safe_member(member_name: str) -> pathlib.PurePosixPath:
     """The member's relative path, having refused one that escapes its root.
 
-    A backstop rather than the rule. archive.member_refusal answers this for
+    A backstop rather than the rule. tars.member_refusal answers this for
     every stored member before the first one is handed out, because a raise
     from HERE lands inside the loop that writes, with the tree's earlier
     members already in $HOME - which is what it used to do. What is left is
@@ -456,7 +456,7 @@ def _extract_tree(tar_bytes, root, home, maps,
     optional arguments cost less than three more positions.
 
     `what` names the object these bytes came out of, for the refusal
-    archive.tar_members raises when they are not a tree at all. Optional
+    tars.tar_members raises when they are not a tree at all. Optional
     because a caller that packed the tar itself has no Destination key to
     give, and the refusal then says so rather than inventing one.
     """
@@ -469,7 +469,7 @@ def _extract_tree(tar_bytes, root, home, maps,
     # rather than a constant (fs.held_by): ~/.carryon for the copy
     # kept aside, $HOME for everything laid down in an agent's own tree.
     owned_from = fs.state_dir(home) if into_state else home
-    for member_name, data in archive.tar_members(tar_bytes, what):
+    for member_name, data in tars.tar_members(tar_bytes, what):
         if only is not None and member_name not in only:
             continue
         name = _safe_member(member_name)
