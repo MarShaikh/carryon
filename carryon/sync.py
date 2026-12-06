@@ -52,8 +52,8 @@ import time
 from datetime import datetime, timezone
 
 from . import (archive, bases, capture, choosing, config, crypto,
-               destinations, external, history, keyring, prompting, rekey,
-               setup_mark)
+               destinations, external, history, keyring, lock, prompting,
+               rekey, setup_mark)
 from .adapters import ADAPTERS, CATEGORIES, HISTORY, SETUP_CATEGORIES
 from .destinations.base import counted as _n, printable
 
@@ -690,7 +690,13 @@ UNREADABLE_RECORD = ("this machine can't read the Archive's record for it, "
 
 
 def push(args, home) -> int:
-    home = pathlib.Path(home)
+    # The lock is taken inside, once the push knows it will write: a dry
+    # run writes nothing and should not wait on anyone (lock.py).
+    with contextlib.ExitStack() as held:
+        return _push(args, pathlib.Path(home), held)
+
+
+def _push(args, home, held) -> int:
     _begin_command()
     apply = bool(getattr(args, "apply", False))
     verbose = bool(getattr(args, "verbose", False))
@@ -710,6 +716,10 @@ def push(args, home) -> int:
     # sealed there is nothing a keyless push could write. A machine whose
     # keychain entry is gone pairs again rather than publishing in the clear.
     master = _require_master(home, for_push=True)
+    if apply:
+        # Before the Index is read: what the lock protects is the read,
+        # the additions and the seal back, as one step.
+        held.enter_context(lock.archive_lock(home))
 
     print(f"Pushing to {dest.describe()}\n" if apply
           else f"Dry run: would push to {dest.describe()}\n")
@@ -2139,6 +2149,11 @@ def pair(args, home) -> int:
     home = pathlib.Path(home)
     cfg, dest = _open_destination(home)
     master = _require_master(home)
+    with lock.archive_lock(home):
+        return _pair(home, cfg, dest, master)
+
+
+def _pair(home, cfg, dest, master) -> int:
     spec = cfg["destination"]
 
     # A pairing hands over more than the key. The joining machine has no way

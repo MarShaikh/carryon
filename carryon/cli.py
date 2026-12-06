@@ -57,7 +57,7 @@ import stat
 import sys
 
 from . import (__version__, capture, config, crypto, external, handover,
-               layout, resolve, status, sync)
+               hooks, layout, resolve, status, sync)
 # No HOME here on purpose: it is bound at import in adapters/__init__, and
 # every command below asks pathlib.Path.home() for itself instead.
 from .adapters import ADAPTERS, CATEGORIES, is_installed
@@ -494,6 +494,19 @@ def cmd_handover(args) -> int:
     return handover.run(args, pathlib.Path.home())
 
 
+def cmd_hook(args) -> int:
+    """What an agent's hook runs (ADR-0019). Never fails the agent."""
+    if args.event == "session-start":
+        return hooks.session_start(pathlib.Path.home())
+    return hooks.session_end(pathlib.Path.home())
+
+
+def cmd_hooks(args) -> int:
+    if args.action == "uninstall":
+        return hooks.uninstall(args, pathlib.Path.home())
+    return hooks.install(args, pathlib.Path.home())
+
+
 def cmd_pair(args) -> int:
     return sync.pair(args, pathlib.Path.home())
 
@@ -717,6 +730,36 @@ def build_parser() -> argparse.ArgumentParser:
     han.add_argument("--verbose", action="store_true",
                      help="list each Session and where it lands")
     han.set_defaults(func=cmd_handover)
+
+    hks = sub.add_parser(
+        "hooks",
+        help="opt in to pushing the History whenever a Claude Code session "
+             "ends",
+        description="Adds two hooks to ~/.claude/settings.json, keeping "
+                    "every other setting and hook. When a session ends, the "
+                    "History is pushed in the background; the Setup is "
+                    "never pushed and nothing is ever pulled. When a "
+                    "session starts, one line says if something is waiting "
+                    "to pull. The Setup carries settings.json, so pushing "
+                    "it turns the hooks on, or off, on your other machines "
+                    "too.")
+    hks.add_argument("action", choices=("install", "uninstall"))
+    hks.add_argument("--apply", action="store_true",
+                     help="actually write (default: dry run)")
+    hks.set_defaults(func=cmd_hooks)
+
+    hok = sub.add_parser(
+        "hook",
+        help="what an agent's session hook runs; installed by "
+             "`carryon hooks install`",
+        description="session-end starts a push of the History in the "
+                    "background and returns at once. session-start prints "
+                    "one line for the person if the last session end found "
+                    "something waiting, without touching the network. Both "
+                    "always exit 0, and say what went wrong only in "
+                    "~/.carryon/hook.log and `carryon status`.")
+    hok.add_argument("event", choices=("session-end", "session-start"))
+    hok.set_defaults(func=cmd_hook)
 
     par = sub.add_parser(
         "pair", help="mint a one-time code that hands another machine the "

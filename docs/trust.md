@@ -146,5 +146,9 @@ backend with the real keychain pinned out, so `security(1)` and `secret-tool`
 are covered by the arguments carryon builds for them rather than by use.
 `openssl` and `git` are the real binaries. `rclone` is a stand-in, so a
 Provider is checked against the arguments carryon builds and rclone's own
-backend source, never against a live bucket. Two carryon runs against one
-Archive at the same time is not tested.
+backend source, never against a live bucket. Two carryon runs on one machine
+take turns through a lock, and that is tested. Two machines pushing to one
+Archive at the same time are not covered by that lock and are not tested.
+Whether Claude Code shows a hook's `systemMessage` to the person and keeps it
+from the model is taken from Claude Code's documentation, not checked against
+a running agent.

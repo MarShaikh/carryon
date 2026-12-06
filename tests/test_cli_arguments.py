@@ -138,6 +138,10 @@ ARGUMENTS_THAT_ARE_NOT_TEXT_AT_ALL = {
     ("handover", "target"): "an agent key - handover.run, the same check",
     ("handover", "apply"): "a flag",
     ("handover", "verbose"): "a flag",
+    ("hooks", "action"): "one of argparse's choices (install, uninstall)",
+    ("hooks", "apply"): "a flag",
+    ("hook", "event"): "one of argparse's choices (session-end, "
+                       "session-start)",
 }
 
 ALL_ARGUMENTS = dict(ARGUMENTS_THAT_NAME_A_PATH)

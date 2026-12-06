@@ -815,6 +815,10 @@ def _stale(found, allowed) -> list:
 ALLOWED_READS = {
     ("config.py", "read_carryable"): (
         "the gate itself - it asks, then reads", ("open",)),
+    ("lock.py", "_open"): (
+        "the Archive lock's O_NOFOLLOW open under ~/.carryon, made through "
+        "config.state_write_path; it is flocked and never read",
+        ("open",)),
     ("external.py", "write_owned"): (
         "the write chokepoint's O_NOFOLLOW open, which reads nothing",
         ("open",)),
@@ -959,7 +963,7 @@ ALLOWED_WRITES = {
         "something the Destination did for it by accepting writes for some "
         "keys and not others", ("shutil.copyfile", "write_bytes",
                                 "write_text", "write_text")),
-    ("sync.py", "push"): ("carryon's own staging tree", ("write_bytes",)),
+    ("sync.py", "_push"): ("carryon's own staging tree", ("write_bytes",)),
     ("crypto.py", "_run_bytes"): ("a TemporaryDirectory this call made",
                                   ("write_bytes",)),
 }
@@ -1026,8 +1030,8 @@ ALLOWED_REMOVALS = {
         "underneath - with the source machine's home inside it - while the "
         "report said it had gone. The tree is a TemporaryDirectory this call "
         "made, and nothing under $HOME is reachable from it", ("unlink",)),
-    ("sync.py", "push"): ("carryon's own staging tree, swept after a clean "
-                          "push", ("shutil.rmtree",)),
+    ("sync.py", "_push"): ("carryon's own staging tree, swept after a clean "
+                           "push", ("shutil.rmtree",)),
     ("resolve.py", "run"): (
         "the Archive's copy a pull filed under ~/.carryon/conflicts/, removed "
         "only once the user has named its path and said they merged it "
