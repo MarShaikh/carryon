@@ -44,14 +44,14 @@ own capture output directory", which is the same sentence that was true of
 nothing: a link planted at an item's landing path - `out/claude/settings.json`
 pointing into a dotfiles repo - was followed, that repo's file overwritten and
 then chmodded to match. So every write this engine makes goes through
-`_write_owned`, which asks `external.owner_of` about the tree the user named,
+`_write_owned`, which asks `fs.held_by` about the tree the user named,
 exactly as the restore leg asks it about $HOME. One writer, so the archive
 and the manifest cannot answer differently from the items.
 
 That fix asked the question and then wrote, which is the gap the round after
 it closed: the answer was about the path a syscall ago, and the `copymode`
 after the write was a second follow of the same name. `_write_owned` is one
-call into `external.write_owned` now - the package's one writer, which asks
+call into `fs.write_owned` now - the package's one writer, which asks
 again on the descriptor the bytes go to and sets the mode there.
 
 And `write_archive` used to hand the whole `--out` tree to `tar.add`, which
@@ -71,12 +71,15 @@ import pathlib
 import tarfile
 from datetime import datetime, timezone
 
-from . import __version__, config, development, external
-from .adapters import ADAPTERS, HISTORY, HOME, SETUP_CATEGORIES, is_installed
+from . import fs, __version__, config, development
+from .adapters import ADAPTERS, is_installed
+from .model import HISTORY, SETUP_CATEGORIES
 from .config import state_identities, unsafe_reads
-from .destinations.base import counted, printable
+from .text import counted, printable
 from .restore import build_restore
 from .secrets import scan
+
+HOME = pathlib.Path.home()  # goes when this module is rewritten (docs/simplify-plan.md)
 
 
 def _why(exc: OSError) -> str:
@@ -222,9 +225,9 @@ def _write_owned(target: pathlib.Path, data: bytes, root: pathlib.Path,
     the write happened - then chmod the same name a second time, with
     `shutil.copymode`, which is the follow this function's own docstring ruled
     out. The mode goes on the descriptor now, where nothing can have swapped
-    the file underneath it (external.write_owned).
+    the file underneath it (fs.write_owned).
     """
-    return external.write_owned(target, data, root, mode_from=mode_from)
+    return fs.write_owned(target, data, root, mode=mode_from)
 
 
 def copy_tree(src: pathlib.Path, dst: pathlib.Path, members, root) -> tuple:

@@ -33,7 +33,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 
-from .base import printable
+from ..text import printable
 
 
 def _rclone() -> str:

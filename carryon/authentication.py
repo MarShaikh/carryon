@@ -27,7 +27,7 @@ from __future__ import annotations
 import pathlib
 
 from . import archive
-from .destinations.base import printable
+from .text import printable
 
 
 # --- the Index's record, and the freshness rule both doors ask ---------------

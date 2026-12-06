@@ -1,7 +1,7 @@
 """What a restore writes through, deletes through, and crashes on.
 
 The History leg gained ADR-0007's deference last round, asked as
-`external.classify` - "is a symlink claiming this path". Everything below is
+`fs.held_by` - "is a symlink claiming this path". Everything below is
 the same harm reached without a symlink, or the same rule asked about the
 wrong path, or the walk raising where the whole layer promises a report line:
 
@@ -39,6 +39,7 @@ Every home here is synthetic, every byte in it invented, and the "master key"
 is recognisable hex that is not a real key.
 """
 
+import dataclasses
 import argparse
 import json
 import os
@@ -50,8 +51,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import (archive, config, external, keyring,  # noqa: E402
+from carryon import (archive, config, fs, keyring,  # noqa: E402
                      rekey, sync)
+from carryon.model import Config  # noqa: E402
 from tests.timeouts import time_limit  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -117,9 +119,9 @@ def pulling_home(tmp_path) -> pathlib.Path:
 
 def link_home(home, dest_spec, machine, master_from) -> None:
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 
@@ -416,6 +418,5 @@ def test_the_history_leg_asks_one_rule_both_legs_ask(tmp_path):
     twin = home / ".claude" / "twin.jsonl"
     os.link(managed, twin)
 
-    assert external.owner_of(twin, home)[0] == external.EXTERNALLY_OWNED
-    assert external.owner_of(home / ".claude" / "fresh.jsonl", home)[0] == \
-        external.ABSENT
+    assert fs.held_by(twin, home) == fs.HARD_LINK_OWNER
+    assert fs.held_by(home / ".claude" / "fresh.jsonl", home) is None

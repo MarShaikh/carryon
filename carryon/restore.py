@@ -19,7 +19,7 @@ put it on the stored document only - one of the two doors.
 
 from __future__ import annotations
 
-from .destinations.base import printable
+from .text import printable
 
 
 def _carried_skills(manifest: dict) -> list:

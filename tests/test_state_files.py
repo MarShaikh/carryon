@@ -64,6 +64,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import fs  # noqa: E402
 from carryon import cli, config, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, SETUP_CATEGORIES, build_home_a, build_home_b, file_keyring,
@@ -159,7 +160,7 @@ def test_a_config_of_any_shape_stops_a_subcommand_with_a_sentence(
     read as a machine that was never set up, or a push quietly reports "no
     Destination configured" about a machine that has one.
     """
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     plant(path, shape)
 
     with time_limit():
@@ -214,14 +215,13 @@ def test_a_named_pipe_at_the_state_file_does_not_block_the_gate(configured):
     the pipe can arrive between the two - and O_NONBLOCK alone is not enough
     either, since a fifo opened that way reads as empty rather than as wrong.
     """
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     plant(path, "fifo")
 
     with time_limit():
-        state = config.read_state_json(path)
+        state = fs.read_state_json(path)
 
-    assert state.value is None
-    assert not state.absent, "a pipe standing at the name read as no file"
+    assert isinstance(state, fs.Refused), "a pipe standing at the name read as no file"
     assert "ordinary file" in state.why
 
 
@@ -232,14 +232,13 @@ def test_the_gate_tells_a_missing_file_from_an_unreadable_one(configured):
     directory. A dangling link is a name the user put there; the two errnos
     that mean no name is there at all are the only ones that read as absent.
     """
-    path = config.config_path(configured)
+    path = fs.config_path(configured)
     path.unlink()
-    assert config.read_state_json(path).absent
+    assert fs.read_state_json(path) is None
 
     plant(path, "dangling-link")
-    state = config.read_state_json(path)
-    assert not state.absent, "a link pointing at nothing read as no file"
-    assert state.why is not None
+    state = fs.read_state_json(path)
+    assert isinstance(state, fs.Refused), "a link pointing at nothing read as no file"
 
 
 # --- the controls: nothing above may cost the ordinary case ------------------
@@ -254,7 +253,7 @@ def test_an_ordinary_config_and_state_file_still_load(configured, tmp_path,
     sync._state_path(configured).write_text(json.dumps(marks))
     capsys.readouterr()
 
-    assert config.load(configured)["machine"] == "machine-a"
+    assert config.load(configured).machine == "machine-a"
     assert sync._seen_revision(configured, "dir:whatever") == 7
     assert run_command("list", tmp_path) == 0
 
@@ -288,9 +287,8 @@ def test_a_home_with_no_state_directory_at_all_still_loads_the_defaults(
         tmp_path):
     """`carryon init` runs on a machine that has neither the file nor the
     directory around it, so the effortless default has to survive the gate."""
-    assert config.load(tmp_path / "never-set-up")["destination"] == ""
-    assert config.read_state_json(
-        config.config_path(tmp_path / "never-set-up")).absent
+    assert config.load(tmp_path / "never-set-up").destination == ""
+    assert fs.read_state_json(fs.config_path(tmp_path / "never-set-up")) is None
 
 
 # --- what a pull's exit status says when its Setup was refused ---------------

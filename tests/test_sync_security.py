@@ -402,7 +402,7 @@ def test_a_case_variant_of_carryons_config_is_not_written(paired, capsys):
     capsys.readouterr()
 
     assert (paired.home_b / ".carryon" / "config.json").read_bytes() == before
-    assert config.load(paired.home_b)["carry"] == []
+    assert config.load(paired.home_b).carry == ()
 
 
 def test_a_src_no_adapter_declares_is_not_written(paired, capsys):

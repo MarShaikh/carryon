@@ -21,6 +21,7 @@ Every home here is synthetic, the OS keychain is forced to the fallback file,
 and all transcript content is invented.
 """
 
+import dataclasses
 import argparse
 import io
 import json
@@ -34,6 +35,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, destinations, keyring, rekey, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 UUID_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -91,9 +93,9 @@ def linked(tmp_path, name, texts, master_from, dest_spec,
     and Destination - without the pairing theatre (that has its own tests)."""
     home = build_home(tmp_path, name, texts)
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
     return home
 
@@ -103,9 +105,9 @@ def empty_linked(tmp_path, name, master_from, dest_spec,
     home = tmp_path / name
     home.mkdir()
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
     return home
 

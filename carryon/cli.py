@@ -4,7 +4,7 @@ Argument normalisation runs upstream of every guard in this package, which is
 why it is a chokepoint rather than a convenience. A path mangled here defeats
 guards that are themselves correct: `cmd_capture` called
 `.expanduser().resolve()` on `--out` and `--archive`, and `resolve()` follows
-a symlink - so `external.write_owned`, the one function in carryon that puts
+a symlink - so `fs.write_owned`, the one function in carryon that puts
 content at a path carryon does not own, was handed a path that was no longer
 the one the user typed. It asked its ownership question about the link's
 TARGET and answered correctly about the wrong path, which is round seven's
@@ -56,14 +56,15 @@ import pathlib
 import stat
 import sys
 
-from . import (__version__, capture, config, crypto, external, handover,
+from . import (fs, __version__, capture, config, crypto, handover,
                hooks, layout, resolve, status, sync)
 # No HOME here on purpose: it is bound at import in adapters/__init__, and
 # every command below asks pathlib.Path.home() for itself instead.
-from .adapters import ADAPTERS, CATEGORIES, is_installed
+from .adapters import ADAPTERS, is_installed
 from .adapters import present as adapters_present
+from .model import CATEGORIES
 from .destinations import SPEC_FORMS
-from .destinations.base import printable
+from .text import printable
 
 
 # Subset flags (--agent, --category) are parsed by sync._subset, the one
@@ -226,7 +227,7 @@ def _named_path(value, flag: str, want: str, home) -> pathlib.Path:
     one function and trusted to every caller is exactly what the last seven
     rounds each found one caller short of.
 
-    The ownership question is `external.owner_of` asked from the HOME this
+    The ownership question is `fs.held_by` asked from the HOME this
     command is running under, which is the one thing this function knows that
     the writer cannot: `owner_of` walks down from the root it is given, a root
     is not its own ancestor, and `--out` is the root every later question is
@@ -247,7 +248,7 @@ def _named_path(value, flag: str, want: str, home) -> pathlib.Path:
     Accepting the whole chain gives ADR-0007 up on the one argument that
     writes a plaintext Setup with no Destination and no key in front of it.
     $HOME is where the tools ADR-0007 is about put their links - stow,
-    chezmoi, yadm, a bare checkout - and it is the root `external.plan`
+    chezmoi, yadm, a bare checkout - and it is the root `fs.plan`
     already asks the restore leg's copy of this question from, so the two legs
     now answer it the same way. Outside $HOME `owner_of` judges the named path
     alone, which is what this call did before and what keeps a tmp directory
@@ -307,9 +308,9 @@ def _named_path(value, flag: str, want: str, home) -> pathlib.Path:
         _refuse(flag, path, "something that is not a directory stands at "
                             f"{printable(str(path.parent))}")
 
-    status, owner = external.owner_of(path, pathlib.Path(home))
-    if status == external.EXTERNALLY_OWNED:
-        _refuse(flag, path, external.refusal(owner))
+    owner = fs.held_by(path, pathlib.Path(home))
+    if owner is not None:
+        _refuse(flag, path, fs.refusal(owner))
 
     kind, _why_leaf = _shape(path, follow=False)
     if want == DIR_TO_MAKE and kind not in (_ABSENT, _DIR):

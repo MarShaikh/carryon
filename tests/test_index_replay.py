@@ -41,6 +41,7 @@ and the attacker holds no master key - it only writes files under the
 Destination root.
 """
 
+import dataclasses
 import json
 import pathlib
 import re
@@ -53,6 +54,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (archive, config, destinations, keyring,  # noqa: E402
                      rekey, sync)
+from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (EVIL_SETTINGS, author_setup,  # noqa: E402
                                    build_home_a, build_home_b, item,
                                    link_home, ns, reread_setup, stored_object,
@@ -165,9 +167,9 @@ def test_an_archive_with_a_setup_and_no_index_restores_nothing(tmp_path,
     # not offer, which is the only way to reach the branch at all.
     home_b = build_home_b(tmp_path)
     keyring.store_master(keyring.fetch_master(home=home_a), home=home_b)
-    cfg = config.default_config()
-    cfg["destination"] = str(dest_root)
-    cfg["machine"] = "machine-b"
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=str(dest_root))
+    cfg = dataclasses.replace(cfg, machine="machine-b")
     config.save(cfg, home_b)
     capsys.readouterr()
 

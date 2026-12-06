@@ -13,8 +13,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture  # noqa: E402
-from carryon.adapters import (ADAPTERS, CATEGORIES, CONFIG, HISTORY,  # noqa: E402
-                              SETUP_CATEGORIES, Item)
+from carryon.adapters import ADAPTERS  # noqa: E402
+from carryon.model import CATEGORIES, CONFIG, HISTORY, SETUP_CATEGORIES  # noqa: E402
 
 
 def build_home(tmp_path) -> pathlib.Path:
@@ -223,17 +223,6 @@ def test_manifest_scope_names_the_setup_history_split(tmp_path):
     assert manifest["scope"] == ("A Setup: config + capability + knowledge. "
                                  "History travels separately, encrypted.")
     assert "history_handled_by" not in manifest
-
-
-def test_a_chats_item_requires_a_layout_and_nothing_else_may_have_one():
-    with pytest.raises(ValueError):
-        Item("x/chats", "y", "chats", HISTORY, "no layout named")
-    with pytest.raises(ValueError):
-        Item("x/file", "y", "file", CONFIG, "layout on a non-chats kind",
-             layout="claude-projects")
-    ok = Item("x/chats", "y", "chats", HISTORY, "fine",
-              layout="claude-projects")
-    assert ok.layout == "claude-projects"
 
 
 def test_claude_and_codex_declare_their_history():

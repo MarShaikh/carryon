@@ -28,7 +28,7 @@ import hashlib
 import json
 import pathlib
 
-from . import config
+from . import fs
 from .highwater import _STATE_REPORTED, _state_path
 
 KEY = "bases"
@@ -69,21 +69,21 @@ def _say_once(path, sentence: str) -> None:
 def _read(home):
     """The whole state document, or None with the reason said once."""
     path = _state_path(home)
-    state = config.read_state_json(path)
-    if state.absent:
+    state = fs.read_state_json(path)
+    if state is None:
         return {}
-    if state.why is not None or not isinstance(state.value, dict):
+    if isinstance(state, fs.Refused):
         # Not "carryon would not read": the High-water mark's warning has
         # usually said that about this same file already, and a fault said
         # twice is a line users learn to skip.
         # Without the Bases, every memory file is judged by the prefix rule
         # alone (ADR-0002).
         _say_once(path, f"{path} is unusable ("
-                  f"{state.why or 'it is not a JSON object'}), so for this "
+                  f"{state.why}), so for this "
                   "run an edited memory file only travels if it adds to the "
                   "end of the other copy.")
         return None
-    return state.value
+    return state
 
 
 def load(home, spec: str) -> dict:
@@ -119,7 +119,7 @@ def _update(home, change) -> bool:
         return True   # an unchanged push re-states its agreement; no rewrite
     path = _state_path(home)
     try:
-        config.write_state_file(
+        fs.write_state_file(
             path, json.dumps(state, indent=2, sort_keys=True) + "\n")
     except (OSError, SystemExit) as exc:
         _say_once(f"{path}:write", f"could not record Bases at {path} "

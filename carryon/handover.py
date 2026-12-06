@@ -47,9 +47,9 @@ import tomllib
 import urllib.parse
 import uuid as uuidlib
 
-from . import config, external, history, rekey, secrets
+from . import fs, config, history, rekey, secrets
 from .adapters import ADAPTERS, is_installed
-from .destinations.base import printable
+from .text import printable
 from .session import _rel_to_home
 
 
@@ -309,7 +309,7 @@ def _instructions(home, identities, apply):
     if apply:
         joined = text + ("\n" if text and not text.endswith("\n") else "") \
             + ("\n" if text else "") + IMPORT_LINE + "\n"
-        why = external.write_owned(claude_md, joined.encode("utf-8"), home)
+        why = fs.write_owned(claude_md, joined.encode("utf-8"), home)
         if why is not None:
             return None, ("~/.claude/CLAUDE.md", why)
         return "~/.claude/CLAUDE.md now imports ~/.codex/AGENTS.md.", None
@@ -452,9 +452,8 @@ def run(args, home) -> int:
         if not apply:
             written.append((rel, path, len(turns)))
             continue
-        why = external.write_owned(path, claude_session(turns, session_id,
-                                                        cwd),
-                                   home, exclusive=True)
+        why = fs.write_owned(path, claude_session(turns, session_id, cwd), home,
+                             policy="new")
         if why is None:
             written.append((rel, path, len(turns)))
         else:

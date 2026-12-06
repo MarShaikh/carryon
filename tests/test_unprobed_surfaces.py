@@ -28,6 +28,7 @@ what `capture` was given. A surface driven once is a surface driven in one
 state.
 """
 
+import dataclasses
 import argparse
 import base64
 import json
@@ -41,6 +42,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (archive, cli, config, crypto, history,  # noqa: E402
                      keyring, layout, rekey, sync)
+from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.destinations.rclone_remote import RcloneDestination  # noqa: E402
 
@@ -1192,7 +1194,7 @@ def test_a_home_that_will_not_resolve_is_answered_the_same_on_both_runners(
     unresolved path on 3.13. It sits on the hot path of every re-key in both
     directions, guarded nowhere, so on 3.9 a $HOME that will not resolve was
     a traceback out of push and out of pull rather than a home with one
-    spelling instead of two - external.owner_of carries this exact sentence
+    spelling instead of two - fs.held_by carries this exact sentence
     about this exact call, one module over."""
     loop = tmp_path / "loop"
     loop.symlink_to(loop)
@@ -1341,9 +1343,9 @@ def test_list_and_doctor_describe_the_setup_that_would_be_captured(
     (home / ".claude" / "mytool").mkdir()
     (home / ".claude" / "mytool" / "keep.json").write_text("{}")
     (home / "SECRET-IN-HOME").write_text("not an agent directory\n")
-    cfg = config.default_config()
-    cfg["excludes"] = [".claude/CLAUDE.md"]
-    cfg["carry"] = ["~/.claude/mytool"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, excludes=[".claude/CLAUDE.md"])
+    cfg = dataclasses.replace(cfg, carry=["~/.claude/mytool"])
     config.save(cfg, home)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: home))
 

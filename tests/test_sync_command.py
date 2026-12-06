@@ -33,7 +33,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, cli, config, keyring, rekey, sync  # noqa: E402
-from carryon.adapters import CATEGORIES  # noqa: E402
+from carryon.model import CATEGORIES  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 # Shared helpers imported rather than re-copied: this file was born as
 # roughly the fifteenth copy of ns/file_keyring, and a lagging copy is how a

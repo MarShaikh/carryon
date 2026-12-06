@@ -28,6 +28,7 @@ The same blindness reaches three more ways in, all of them here:
 Every home here is synthetic and every transcript byte in it is invented.
 """
 
+import dataclasses
 import argparse
 import json
 import pathlib
@@ -39,6 +40,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import config, keyring, rekey, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 PROJ_REL = "code/app"
@@ -129,9 +131,9 @@ def pulling_home(tmp_path) -> pathlib.Path:
 
 def link_home(home, dest_spec, machine, master_from) -> None:
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 

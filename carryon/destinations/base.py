@@ -53,6 +53,8 @@ every store that can report a removal it did not make.
 
 from __future__ import annotations
 
+from ..text import printable
+
 import errno
 import os
 import pathlib
@@ -111,35 +113,6 @@ def require_key(key: str) -> str:
         raise ValueError(f"bad Destination key: {key!r}")
     return key
 
-
-_CONTROL = {c: f"\\x{c:02x}" for c in range(0x20)}
-_CONTROL[0x7f] = "\\x7f"
-
-
-def counted(count: int, noun: str, plural: str = None) -> str:
-    """'1 Session', '2 Sessions': a count and its noun, for a report line."""
-    return f"{count} {noun if count == 1 else (plural or noun + 's')}"
-
-
-def printable(value) -> str:
-    """A name from a Destination, safe to put in a line of a report.
-
-    A filename may hold newlines, a carriage return, or the ESC that starts a
-    CSI sequence, and the line naming a refused object is the safety property
-    ADR-0009 states - so an unescaped name writes its own lines into the
-    report it is meant to appear in, and can blank the ones already printed
-    above it.
-
-    Only the characters that can do that are escaped, rather than everything
-    ascii() would escape: a report is read by a person, and a user whose
-    paths are accented should not have to decode them. Surrogates go as well
-    - os.scandir hands those back for a filename that is not valid UTF-8, and
-    printing one raises UnicodeEncodeError, which is a crash with the
-    attacker's timing rather than a garbled line.
-    """
-    text = value if isinstance(value, str) else repr(value)
-    return (text.translate(_CONTROL)
-            .encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def _why_failed(exc: OSError, what: str) -> str:

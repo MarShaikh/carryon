@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import sys
 
-from . import config, crypto
+from . import crypto, fs
 
 HOME = pathlib.Path.home()
 SERVICE = "carryon"
@@ -54,10 +54,10 @@ def _where(home: pathlib.Path, platform=None) -> str:
 
 
 def _fallback_path(home: pathlib.Path) -> pathlib.Path:
-    # config.state_dir rather than a second spelling of '.carryon': the whole
+    # fs.state_dir rather than a second spelling of '.carryon': the whole
     # of the capture leg's carve-out is written against that one function, and
     # a directory named twice is a directory that can come to mean two things.
-    return config.state_dir(home) / "master.key"
+    return fs.state_dir(pathlib.Path(home)) / "master.key"
 
 
 def _corrupt(path=None) -> str:
@@ -119,12 +119,12 @@ def store_master(key: bytes, home: pathlib.Path = HOME,
                        "service", SERVICE, "account", ACCOUNT],
                       secret_stdin=key.hex())
     else:
-        # Through config.write_state_file, which is where the O_NOFOLLOW and
+        # Through fs.write_state_file, which is where the O_NOFOLLOW and
         # the hard-link check live: this is the one write in carryon that
         # would publish the trust root if it followed a link (ADR-0007), and
         # the config beside it takes the identical route.
         path = _fallback_path(home)
-        config.write_state_file(path, key.hex() + "\n")
+        fs.write_state_file(path, key.hex() + "\n")
         print(f"warning: no OS keychain available - master key stored at "
               f"{path} (chmod 0600); guard that file", file=sys.stderr)
         return
@@ -220,17 +220,17 @@ def fetch_master(home: pathlib.Path = HOME, platform=None,
             raise KeychainFault("secret-tool", result)
         return None
     path = _fallback_path(home)
-    state = config.read_state_bytes(path)
-    if state.absent:
+    state = fs.read_state_bytes(path)
+    if state is None:
         return None
-    if state.why is not None:
+    if isinstance(state, fs.Refused):
         raise SystemExit(
             f"could not read the master key at {path} - {state.why}. This "
             "machine may still hold the key, so fix that file rather than "
             "pairing again or re-running `carryon init`, which would mint a "
             "new key and leave the Archive's History unopenable.")
     try:
-        text = state.value.decode("utf-8")
+        text = state.decode("utf-8")
     except UnicodeDecodeError:
         # The gate hands back bytes, so a key file of binary rubbish answers
         # here rather than at _decode's hex parse. Same fact, same sentence -

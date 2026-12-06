@@ -37,7 +37,8 @@ import tarfile
 from typing import NamedTuple
 
 from . import crypto
-from .destinations.base import is_inside, printable, require_key
+from .destinations.base import is_inside, require_key
+from .text import printable
 
 PREFIX = "carryon"
 INDEX_KEY = PREFIX + "/index.enc"

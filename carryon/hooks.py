@@ -23,8 +23,8 @@ import signal
 import subprocess
 import sys
 
-from . import config, external, lock
-from .destinations.base import printable
+from . import fs, config, lock
+from .text import printable
 
 # How long the detached push may run before it gives up (ADR-0019).
 JOB_TIMEOUT = 120
@@ -83,7 +83,7 @@ def job(home=None) -> int:
             # has nothing new to say about the Archive.
             waiting = None if why else _quietly(_waiting, home)
             _record(home, why, waiting if isinstance(waiting, dict) else None)
-    except lock.Held as held:
+    except lock.HeldError as held:
         log(home, f"session end: skipped - another carryon command holds "
                   f"{held}; the next session end pushes")
         return 0
@@ -105,7 +105,7 @@ def _configured(home) -> bool:
     and there it does nothing and leaves nothing behind. A config that will
     not read is a failure worth recording, so it counts as configured."""
     try:
-        return bool(config.load(home)["destination"])
+        return bool(config.load(home).destination)
     except SystemExit:
         return True
 
@@ -175,13 +175,14 @@ def log(home, line: str) -> None:
     from .sync import _utc_now
 
     try:
-        path, refused = config.state_write_path(home, LOG_NAME)
-        if path is None:
+        path = fs.state_write_path(home, LOG_NAME)
+        if isinstance(path, fs.Refused):
             return
-        before = config.read_state_bytes(path).value or b""
+        before = fs.read_state_bytes(path)
+        before = before if isinstance(before, bytes) else b""
         lines = before.decode("utf-8", "replace").splitlines()
         lines.append(f"{_utc_now()} {' '.join(line.split())}")
-        config.write_state_bytes(
+        fs.write_state_bytes(
             path, ("\n".join(lines[-LOG_KEEP:]) + "\n").encode("utf-8"))
     except Exception:
         pass
@@ -197,10 +198,10 @@ def _record(home, failed, waiting) -> None:
     from .sync import _utc_now
 
     try:
-        path, refused = config.state_write_path(home, RECORD_NAME)
-        if path is None:
+        path = fs.state_write_path(home, RECORD_NAME)
+        if isinstance(path, fs.Refused):
             return
-        before = config.read_state_json(path).value
+        before = fs.read_state_json(path)
         before = before if isinstance(before, dict) else {}
         record = {"at": _utc_now(),
                   "failed": str(failed) if failed is not None else None,
@@ -208,7 +209,7 @@ def _record(home, failed, waiting) -> None:
                   "setup_from": before.get("setup_from")}
         if waiting is not None:
             record.update(waiting)
-        config.write_state_bytes(
+        fs.write_state_bytes(
             path, (json.dumps(record, indent=2) + "\n").encode("utf-8"))
     except Exception:
         pass
@@ -216,8 +217,7 @@ def _record(home, failed, waiting) -> None:
 
 def _read_record(home) -> dict:
     try:
-        value = config.read_state_json(
-            config.state_dir(pathlib.Path(home)) / RECORD_NAME).value
+        value = fs.read_state_json(fs.state_dir(pathlib.Path(home)) / RECORD_NAME)
     except Exception:
         return {}
     return value if isinstance(value, dict) else {}
@@ -422,7 +422,7 @@ def _finish(args, home, path, settings, lines, then) -> int:
         print("\nDry run. Re-run with --apply to write it.")
         return 0
     data = (json.dumps(settings, indent=2) + "\n").encode("utf-8")
-    why = external.write_owned(path, data, home)
+    why = fs.write_owned(path, data, home)
     if why is not None:
         raise SystemExit(f"~/.claude/settings.json: {why}")
     print(f"\n{then}")

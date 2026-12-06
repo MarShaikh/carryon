@@ -3,7 +3,7 @@
 Argument normalisation runs upstream of every guard in this package, so a
 path mangled here defeats guards that are themselves correct. That is not a
 hypothesis: `cmd_capture` called `.expanduser().resolve()` on `--out` and
-`--archive`, and `resolve()` follows a symlink - so `external.write_owned`,
+`--archive`, and `resolve()` follows a symlink - so `fs.write_owned`,
 the one writer, was handed a path that was no longer the one the user named
 and answered its ownership question about the target. The guard was present,
 correct, and asked about the wrong path, which is round seven's lesson said
@@ -29,7 +29,7 @@ Three shapes of finding live here, and they are the same finding:
 
 What the door does NOT do is replace the write chokepoint. It answers whether
 an argument can be used at all, once, before a line of report has been
-printed; `external.write_owned` still answers at the syscall, from the
+printed; `fs.write_owned` still answers at the syscall, from the
 descriptor, because the answer about a name is only true until the next one
 (ADR-0009, ADR-0010). The door's own ownership question earns its place on
 exactly one path: `--out` names the ROOT every later question is asked from,
@@ -48,7 +48,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import cli, crypto, external  # noqa: E402
+from carryon import cli, crypto, fs  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     build_home_a, file_keyring)
 from tests.timeouts import time_limit  # noqa: E402
@@ -82,9 +82,9 @@ ARGUMENTS_WHOSE_MEANING_IS_SETTLED_ELSEWHERE = {
     ("init", "dest"): "a Destination SPEC - destinations.from_spec, which "
                       "sync.init calls before it mints anything",
     ("init", "machine"): "this machine's name in the Archive - "
-                         "config.machine_name_refusal, asked by sync.init "
+                         "model.machine_name_refusal, asked by sync.init "
                          "before the key is minted or a pairing blob burnt, "
-                         "and by config.validate on every load and save",
+                         "and by model.parse_config on every load and save",
     ("pull", "map"): "a rewrite rule over text inside restored Transcripts, "
                      "never opened - sync._parse_maps, rekey.map_refusal",
 }
@@ -270,7 +270,7 @@ def test_capture_out_is_the_path_the_user_named(tmp_path, monkeypatch, capsys):
     ownership question is asked FROM was the link's target. carryon filled a
     tree it does not own, at exit 0, with nothing in the report about a link -
     which is ADR-0007's harm arriving through the one path ADR-0007's guard
-    could not see, because `external._owning_link` walks DOWN from the root it
+    could not see, because `fs._owning_link` walks DOWN from the root it
     is given and a root cannot be its own ancestor.
     """
     home = build_home_a(tmp_path)
@@ -322,7 +322,7 @@ def test_capture_archive_is_the_path_the_user_named(tmp_path, monkeypatch,
 
 def test_capture_out_does_not_materialise_a_dangling_link(
         tmp_path, monkeypatch, capsys):
-    """A broken link is still externally owned (external.py's one non-obvious
+    """A broken link is still externally owned (fs.py's one non-obvious
     decision): whatever made it still claims the name. `resolve()` answers a
     dangling link with the path it points at, so `--out` created the target -
     a directory somewhere carryon was never pointed at, made from a name
@@ -457,7 +457,7 @@ def test_capture_answers_a_path_of_the_wrong_kind_with_a_sentence(
     directory>` had its own.
 
     All five were green before this round's fix: `capture.run` grew a mkdir
-    guard and `external.write_owned` refuses the fifo with O_NONBLOCK and
+    guard and `fs.write_owned` refuses the fifo with O_NONBLOCK and
     S_ISREG, so these are regression guards for work already done rather than
     evidence for work done here. They stay because the door now answers them
     one call earlier, before a line of report has been printed, and a refusal
@@ -880,7 +880,7 @@ def test_a_crypt_round_trip_through_the_cli_still_works(tmp_path, monkeypatch,
 
 
 def test_the_refusal_sentence_is_one_sentence(tmp_path):
-    """`external.refusal` is what says who holds a path, and both askers get
+    """`fs.refusal` is what says who holds a path, and both askers get
     it from there.
 
     The door has to name an externally owned path in the same words the
@@ -888,13 +888,13 @@ def test_the_refusal_sentence_is_one_sentence(tmp_path):
     sentence is easier to copy than a check.
     """
     assert ("holds that name, and carryon doesn't write through a link "
-            "it doesn't own") in external.refusal(tmp_path / "somewhere")
-    assert str(tmp_path) in external.refusal(tmp_path / "somewhere")
+            "it doesn't own") in fs.refusal(str(tmp_path / "somewhere"))
+    assert str(tmp_path) in fs.refusal(str(tmp_path / "somewhere"))
 
 
 # --- where the door draws the ownership boundary, and why there ---------------
 #
-# The door asked `external.owner_of(path, path.parent)`, so it answered about
+# The door asked `fs.held_by(path, path.parent)`, so it answered about
 # the LEAF and about nothing above it. `--out ~/backups` with ~/backups a link
 # into a dotfiles repo was refused with the link named; `--out ~/backups/today`
 # filled that repo, at exit 0, with nothing in the report about a link - which
@@ -910,7 +910,7 @@ def test_the_refusal_sentence_is_one_sentence(tmp_path):
 # argument that writes a plaintext Setup to a path with no Destination and no
 # key in front of it. $HOME is where the tools ADR-0007 is about put their
 # links - stow, chezmoi, yadm, a bare checkout - and it is the root
-# `external.plan` already asks the restore leg's copy of this question from.
+# `fs.plan` already asks the restore leg's copy of this question from.
 # Outside $HOME `owner_of` judges the named path alone, which is what it did
 # here before and what keeps a tmp directory usable.
 
@@ -1001,7 +1001,7 @@ def test_a_path_outside_the_home_is_judged_alone_and_not_by_its_ancestors(
     directory sits under one of them, so a rule that walked the chain from the
     filesystem root would refuse the most ordinary `--out` there is. Outside
     $HOME the question is about the path the user named and nothing above it,
-    which is what `external._owning_link` already does with a target it cannot
+    which is what `fs._owning_link` already does with a target it cannot
     make relative to the root it was given.
     """
     home = build_home_a(tmp_path)

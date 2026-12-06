@@ -16,6 +16,7 @@ config.json and state.json exactly as they were before the run.
 Every home is a temp dir, and the keychain is forced to the fallback file.
 """
 
+import dataclasses
 import argparse
 import pathlib
 import re
@@ -25,7 +26,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import fs  # noqa: E402
 from carryon import cli, config, destinations, keyring, prompting  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon import sync  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -74,18 +77,18 @@ def bare_home(tmp_path, name="home_b") -> pathlib.Path:
 def kept_config(home, spec, machine="laptop-name"):
     """The config a machine keeps after its keychain entry is gone, with a
     handpick in it that a fresh config would not have."""
-    cfg = config.default_config()
-    cfg["destination"] = spec
-    cfg["machine"] = machine
-    cfg["excludes"] = ["skills/private-*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
+    cfg = dataclasses.replace(cfg, excludes=["skills/private-*"])
     config.save(cfg, home)
-    return config.config_path(home).read_bytes()
+    return fs.config_path(home).read_bytes()
 
 
 def snapshot(home):
     def bytes_of(path):
         return path.read_bytes() if path.exists() else None
-    return (bytes_of(config.config_path(home)),
+    return (bytes_of(fs.config_path(home)),
             bytes_of(sync._state_path(home)),
             bytes_of(keyring._fallback_path(home)))
 
@@ -137,10 +140,10 @@ def test_a_kept_config_is_used_and_left_byte_for_byte(
     assert sync.init(ns(join=code), home) == 0
     out = capsys.readouterr().out
 
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == keyring.fetch_master(home=home_a)
     assert "paired as 'laptop-name'" in out
-    assert f"kept the existing config at {config.config_path(home)}" in out
+    assert f"kept the existing config at {fs.config_path(home)}" in out
 
 
 def test_the_kept_name_wins_over_a_hostname_no_machine_may_be(
@@ -148,12 +151,10 @@ def test_the_kept_name_wins_over_a_hostname_no_machine_may_be(
     home_a, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     original = kept_config(home, spec)
-    monkeypatch.setattr(config, "default_config",
-                        lambda _real=config.default_config:
-                            dict(_real(), machine="bad/name"))
+    monkeypatch.setattr("socket.gethostname", lambda: "bad/name")
 
     assert sync.init(ns(join=code), home) == 0
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
 
 
 def test_the_high_water_mark_is_recorded_under_the_configs_spelling(
@@ -207,7 +208,7 @@ def test_a_dest_that_disagrees_is_refused_and_the_code_survives(
 
     message = str(exc.value)
     assert "--dest" in message and elsewhere in message and spec in message
-    assert str(config.config_path(home)) in message
+    assert str(fs.config_path(home)) in message
     assert "drop --dest" in message
     assert "Nothing was stored" in message and "code" in message
     assert not reads, "a refusal read the Destination"
@@ -241,7 +242,7 @@ def test_agreeing_flags_are_fine(tmp_path, monkeypatch, capsys):
 
     assert sync.init(ns(join=code, dest=spec, machine="laptop-name"),
                      home) == 0
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == keyring.fetch_master(home=home_a)
 
 
@@ -255,7 +256,7 @@ def test_a_dest_spelt_differently_but_naming_the_same_place_agrees(
     original = kept_config(home, "~/archive")
 
     assert sync.init(ns(join=code, dest=spec), home) == 0
-    assert config.config_path(home).read_bytes() == original
+    assert fs.config_path(home).read_bytes() == original
 
 
 # --- J9-J10: a config with no Destination ------------------------------------
@@ -265,18 +266,18 @@ def test_a_config_with_no_destination_is_built_on(
         tmp_path, monkeypatch, capsys):
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
-    cfg = config.default_config()
-    cfg["machine"] = "chosen-name"
-    cfg["excludes"] = [".cursor/*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, machine="chosen-name")
+    cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
     assert sync.init(ns(join=code, dest=spec), home) == 0
     out = capsys.readouterr().out
 
     after = config.load(home)
-    assert after["destination"] == spec
-    assert after["excludes"] == [".cursor/*"]
-    assert after["machine"] == "chosen-name"
+    assert after.destination == spec
+    assert after.excludes == (".cursor/*",)
+    assert after.machine == "chosen-name"
     assert "paired as 'chosen-name'" in out
     assert sync._seen_revision(home, spec) >= 1
 
@@ -285,15 +286,15 @@ def test_a_config_with_no_destination_takes_a_given_machine(
         tmp_path, monkeypatch, capsys):
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
-    cfg = config.default_config()
-    cfg["machine"] = "chosen-name"
-    cfg["excludes"] = [".cursor/*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, machine="chosen-name")
+    cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
     assert sync.init(ns(join=code, dest=spec, machine="new-name"), home) == 0
     after = config.load(home)
-    assert after["machine"] == "new-name"
-    assert after["excludes"] == [".cursor/*"]
+    assert after.machine == "new-name"
+    assert after.excludes == (".cursor/*",)
 
 
 def test_a_bad_hostname_is_still_refused_before_the_code_is_spent(
@@ -301,16 +302,12 @@ def test_a_bad_hostname_is_still_refused_before_the_code_is_spent(
     home_a, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     before = snapshot(home)
-    real = config.default_config
-    monkeypatch.setattr(config, "default_config",
-                        lambda: dict(real(), machine="bad/name"))
-
-    with pytest.raises(SystemExit) as exc:
+    with monkeypatch.context() as patched, pytest.raises(SystemExit) as exc:
+        patched.setattr("socket.gethostname", lambda: "bad/name")
         sync.init(ns(join=code, dest=spec), home)
 
     assert "machine name" in str(exc.value)
     assert_nothing_stored(home, before)
-    monkeypatch.setattr(config, "default_config", real)
     assert_code_intact(tmp_path, spec, code, home_a)
 
 
@@ -321,7 +318,7 @@ def test_a_config_that_will_not_load_says_to_fix_or_remove_it(
         tmp_path, monkeypatch, capsys):
     home_a, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
-    path = config.config_path(home)
+    path = fs.config_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"version": 1, "destination": "%s", "machine": "a/b", '
                     '"excludes": [], "carry": []}\n' % spec)
@@ -349,7 +346,7 @@ def test_a_malformed_code_still_fails_first(tmp_path, monkeypatch):
     """The code parse is a pure string check; it goes ahead of the config,
     so a broken config does not hide a typo in the code."""
     home = bare_home(tmp_path)
-    path = config.config_path(home)
+    path = fs.config_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("not json")
 
@@ -387,22 +384,22 @@ def test_with_no_config_join_writes_a_fresh_one(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
 
     after = config.load(home)
-    assert after["destination"] == spec and after["machine"] == "machine-b"
-    assert f"config written to {config.config_path(home)}" in out
+    assert after.destination == spec and after.machine == "machine-b"
+    assert f"config written to {fs.config_path(home)}" in out
 
 
 def test_plain_init_still_writes_a_fresh_config(tmp_path, monkeypatch, capsys):
     """Out of scope on purpose (the amendment's last paragraph)."""
     home = bare_home(tmp_path)
-    cfg = config.default_config()
-    cfg["destination"] = str(tmp_path / "old")
-    cfg["excludes"] = [".cursor/*"]
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=str(tmp_path / "old"))
+    cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
     assert sync.init(ns(dest=str(tmp_path / "new"), machine="m"), home) == 0
     after = config.load(home)
-    assert after["destination"] == str(tmp_path / "new")
-    assert after["excludes"] == []
+    assert after.destination == str(tmp_path / "new")
+    assert after.excludes == ()
 
 
 # --- J16: the help -----------------------------------------------------------
@@ -454,7 +451,7 @@ def test_no_blob_at_a_kept_destination_names_the_config(
 
     message = str(exc.value)
     assert "no pairing blob" in message
-    assert str(config.config_path(home)) in message and other in message
+    assert str(fs.config_path(home)) in message and other in message
 
 
 def test_no_archive_at_a_kept_destination_names_the_config(
@@ -470,7 +467,7 @@ def test_no_archive_at_a_kept_destination_names_the_config(
 
     message = str(exc.value)
     assert "no Archive at" in message
-    assert str(config.config_path(home)) in message
+    assert str(fs.config_path(home)) in message
 
 
 def test_needs_dest_says_the_code_is_still_good(tmp_path, monkeypatch,

@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, history, rekey  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
-from carryon.adapters.base import HISTORY, Adapter, Item  # noqa: E402
+from carryon.model import Adapter, Chats  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 UUID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -163,8 +163,8 @@ def test_an_unknown_layout_refuses_with_the_layout_named(tmp_path):
     stranger = Adapter(
         key="stranger", name="Stranger", detect=".stranger",
         verified_against="never",
-        items=(Item(".stranger/chats", "history/stranger", "chats", HISTORY,
-                    "sessions", layout="mystery-layout"),))
+        items=(Chats(".stranger/chats", "history/stranger", "sessions",
+                     layout="mystery-layout"),))
     with pytest.raises(SystemExit) as exc:
         history.discover(home, [stranger])
     assert "mystery-layout" in str(exc.value)

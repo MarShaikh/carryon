@@ -29,6 +29,7 @@ asserted is that those bytes are nowhere in the output, so they must be
 recognisable and must not be a real key.
 """
 
+import dataclasses
 import json
 import os
 import pathlib
@@ -39,6 +40,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config, keyring, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
     archive_plaintext_containing, build_home_a, files_containing, ns)
 from tests.timeouts import time_limit  # noqa: E402
@@ -72,8 +74,8 @@ def as_home(monkeypatch, home) -> None:
 
 
 def write_config(home, **kw) -> None:
-    cfg = config.default_config()
-    cfg.update(kw)
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, **kw)
     config.save(cfg, home)
 
 

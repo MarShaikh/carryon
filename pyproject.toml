@@ -53,6 +53,11 @@ max-lines = 400
 paths = [
     ".github/gate.py",
     "carryon/__init__.py",
+    "carryon/adapters.py",
+    "carryon/fs.py",
+    "carryon/lock.py",
+    "carryon/model.py",
+    "carryon/text.py",
 ]
 
 [tool.ruff]
@@ -66,6 +71,9 @@ ignore = [
     "COM812",   # conflicts with the formatter
     "CPY001",   # no copyright header
     "T201",     # a CLI prints
+    "EM101",    # a refusal is SystemExit("a sentence"), raised where it is decided
+    "EM102",
+    "TRY003",
     "S603",     # git, rclone and openssl are run on purpose,
     "S607",     # found on PATH, with argument lists rather than a shell
 ]

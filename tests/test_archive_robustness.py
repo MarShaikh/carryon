@@ -48,6 +48,7 @@ raises the question that section asks - what a push then does with a record it
 has just declined to read, and which it is about to seal again.
 """
 
+import dataclasses
 import argparse
 import io
 import json
@@ -62,6 +63,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      history, keyring, rekey, status, sync)
+from carryon.model import Config, parse_config  # noqa: E402
 
 # A lone surrogate: legal JSON, legal in a Python str, six ASCII characters on
 # the Destination, and impossible to encode as UTF-8 - which is what crypto
@@ -137,9 +139,9 @@ def build_home_b(tmp_path) -> pathlib.Path:
 
 def link_home(home, dest_spec, machine, master_from) -> None:
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 
@@ -844,11 +846,8 @@ def test_a_machine_name_this_machine_cannot_spell_is_refused_at_the_config():
     nothing between there and crypto's strict label encode asks. config.load
     runs before every subcommand, so this is where the answer belongs.
     """
-    cfg = config.default_config()
-    cfg["machine"] = "mac-" + LONE_SURROGATE
-
     with pytest.raises(SystemExit) as exc:
-        config.validate(cfg)
+        parse_config({"machine": "mac-" + LONE_SURROGATE})
 
     assert "machine" in str(exc.value), "the refusal does not name the setting"
 
@@ -1023,7 +1022,7 @@ def test_a_stored_member_whose_name_holds_a_nul_is_refused(archived, capsys):
     turn a bad write into a report line, caught nothing of. So it was a
     traceback out of the pull with the Session's first member already written,
     where the two beside it were at least a sentence. (The writer is
-    external.write_owned now and takes ValueError with the rest; what refuses
+    fs.write_owned now and takes ValueError with the rest; what refuses
     a NUL is still archive.member_refusal, before a member is handed out.)"""
     damage_object(archived, "sessions", U2,
                   plaintext=tar_with_a_nul_in_a_member_name(U2))

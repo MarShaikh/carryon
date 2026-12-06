@@ -161,11 +161,6 @@ def test_list_closes_in_one_plain_line(tmp_path, monkeypatch, capsys):
     assert "ADR-" not in out, out
 
 
-def test_a_retired_setting_says_why_plainly():
-    assert config.RETIRED["encrypt_all"] == ("carryon always encrypts, so "
-                                             "the setting does nothing")
-
-
 # --- RESTORE.md ---------------------------------------------------------------------
 
 

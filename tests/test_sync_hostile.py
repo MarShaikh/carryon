@@ -116,7 +116,7 @@ def test_a_src_that_is_only_too_long_once_joined_to_home_is_refused(
         paired, capsys):
     """Bounding the relative half is not the same question as bounding what
     a syscall sees. A `src` comfortably inside PATH_MAX on its own is past it
-    with $HOME in front, and external.plan walks that path with is_symlink()
+    with $HOME in front, and fs.plan walks that path with is_symlink()
     - so the crash moved one function further out rather than closing."""
     home_len = len(str(paired.home_b)) + 1
     # long enough that $HOME plus it clears PATH_MAX, short enough that the

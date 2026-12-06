@@ -17,6 +17,7 @@ Every home here is a temp dir and the OS keychain is forced to the fallback
 file, so nothing touches the real keyring or the real ~/.claude.
 """
 
+import dataclasses
 import argparse
 import hashlib
 import json
@@ -30,6 +31,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, crypto, keyring, rekey, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 PAIR_CODE = re.compile(r"--join (\S+)")
@@ -426,9 +428,9 @@ def build_home_with_two_sessions(tmp_path, name="home_t") -> pathlib.Path:
 def link_home(home, dest_spec, machine, master_from) -> None:
     """A second machine on the same Archive, without the pairing theatre."""
     keyring.store_master(keyring.fetch_master(home=master_from), home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 

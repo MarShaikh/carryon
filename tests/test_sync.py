@@ -7,6 +7,7 @@ the fallback file so nothing touches the real keyring either. All transcript
 content is invented for these tests.
 """
 
+import dataclasses
 import argparse
 import inspect
 import json
@@ -21,6 +22,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, cli, config, keyring, rekey, restore, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 # The one helper this suite borrows: since ADR-0014 there is no stored Setup to
 # read off a Destination, and a second spelling of "unseal it and look" is a
@@ -146,9 +148,9 @@ def link_home(home, dest_spec, machine, master_from) -> None:
     the pairing theatre (that flow has its own test)."""
     master = keyring.fetch_master(home=master_from)
     keyring.store_master(master, home=home)
-    cfg = config.default_config()
-    cfg["destination"] = dest_spec
-    cfg["machine"] = machine
+    cfg = Config.default()
+    cfg = dataclasses.replace(cfg, destination=dest_spec)
+    cfg = dataclasses.replace(cfg, machine=machine)
     config.save(cfg, home)
 
 
@@ -187,8 +189,8 @@ def test_init_writes_config_and_shows_the_recovery_key_once(tmp_path, capsys):
     assert sync.init(ns(dest=dest_spec, machine="laptop"), home) == 0
 
     cfg = config.load(home)
-    assert cfg["destination"] == dest_spec
-    assert cfg["machine"] == "laptop"
+    assert cfg.destination == dest_spec
+    assert cfg.machine == "laptop"
     assert keyring.fetch_master(home=home) is not None
     assert (home / ".carryon" / "master.key").is_file()
 
@@ -688,7 +690,7 @@ def test_pull_reports_rather_than_dies_when_chats_are_excluded(
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     cfg = config.load(home_b)
-    cfg["excludes"] = [".claude/projects"]
+    cfg = dataclasses.replace(cfg, excludes=[".claude/projects"])
     config.save(cfg, home_b)
     capsys.readouterr()
 

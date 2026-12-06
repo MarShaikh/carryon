@@ -37,7 +37,7 @@ import tempfile
 
 from . import archive, rekey, restore
 from .authentication import _stale_stamp, stamped_or_none
-from .destinations.base import printable
+from .text import printable
 from .stored_setup import _stored_setup_manifest
 
 

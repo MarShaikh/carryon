@@ -42,6 +42,7 @@ that names both and restores nothing is the failure this stage exists to catch,
 and it is the one that reads like success in a report.
 """
 
+import dataclasses
 import argparse
 import hmac
 import io
@@ -60,6 +61,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, cli, config, crypto, keyring, rekey, sync  # noqa: E402
+from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from tests.timeouts import JOURNEY_LIMIT, time_limit  # noqa: E402
@@ -1049,7 +1051,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     # (a) the handpicked path is itself a link into carryon's state
     (home / "vault").symlink_to(home / ".carryon")
     cfg = config.load(home)
-    cfg["carry"] = ["~/vault"]
+    cfg = dataclasses.replace(cfg, carry=["~/vault"])
     config.save(cfg, home)
     with pytest.raises(SystemExit) as exc:
         sync.push(ns(apply=True), home)
@@ -1063,7 +1065,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     tool.mkdir()
     (tool / "notes.md").write_text("innocent\n")
     (tool / "cfg.json").symlink_to(home / ".carryon" / "master.key")
-    cfg["carry"] = ["~/.mytool"]
+    cfg = dataclasses.replace(cfg, carry=["~/.mytool"])
     config.save(cfg, home)
     assert sync.push(ns(apply=True), home) == 2
     out = capsys.readouterr().out
@@ -1490,7 +1492,7 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
     that keeps recurring), a leaf link where the project residue lands
     (_extract_tree), and a HARD link, which is a second name for the same file
     and answers every question a path rule can put - st_nlink is the only
-    tell, and external.owner_of is the only place that asks it.
+    tell, and fs.held_by is the only place that asks it.
 
     --force is asserted rather than assumed, and against a repo of its own:
     B's dotfiles already own settings.json, so a --force pull writes through
@@ -2001,7 +2003,7 @@ def test_a_damaged_state_file_stops_neither_a_push_nor_a_pull(
     not returning rather than by raising: a named pipe at the name blocks the
     open until a writer comes, and a run that never comes back prints no
     report for any other assertion here to read. Measured against the read
-    this file had before `config.read_state_json`: the fifo hung, the array
+    this file had before `fs.read_state_json`: the fifo hung, the array
     was an AttributeError and the non-UTF-8 bytes a UnicodeDecodeError, while
     the truncated file and the directory were already answered - which is why
     all five are here and only three of them are the regression.

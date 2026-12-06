@@ -49,8 +49,10 @@ import stat
 import sys
 
 from . import capture
-from .adapters import ADAPTERS, HOME
-from .destinations.base import printable
+from .adapters import ADAPTERS
+from .text import printable
+
+HOME = pathlib.Path.home()  # goes when this module is rewritten (docs/simplify-plan.md)
 
 # Every name in this report comes off the user's filesystem, and the report
 # IS what doctor produces - so a filename holding a carriage return and a CSI

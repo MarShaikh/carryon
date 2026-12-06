@@ -27,21 +27,21 @@ What the suite does and does not exercise is in
 
 ## Adding an agent
 
-Add a module to `carryon/adapters/` defining `ADAPTER`, and list it in
-`MODULES`. The engine reads the declaration.
+Declare an `Adapter` in `carryon/adapters.py` and add it to `ADAPTERS`. The
+engine reads the declaration. Each item is one variant of `model.Item`: `File`,
+`Tree`, `JsonStrip` (keys stripped before it travels), `Skills`, or `Chats`
+(Sessions in a `layout` the History engine knows).
 
 ```python
-from .base import CONFIG, Adapter, Excluded, Item
-
-ADAPTER = Adapter(
+MY_AGENT = Adapter(
     key="my-agent",
     name="My Agent",
     detect=".myagent",
     verified_against="My Agent 3.2, macOS 15",
     platforms=("darwin",),
     items=(
-        Item(".myagent/config.json", "myagent/config.json",
-             "file", CONFIG, "settings", required=True),
+        File(".myagent/config.json", "myagent/config.json", CONFIG, "settings",
+             required=True),
     ),
     exclude=(Excluded(".myagent/token", "CREDENTIAL", "log in again"),),
     known_entries=("config.json", "token", "cache"),
