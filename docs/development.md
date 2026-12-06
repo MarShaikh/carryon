@@ -6,12 +6,28 @@ decision is in [docs/adr/](adr/).
 ## Tests
 
 ```bash
-uv run --extra dev pytest -q
+uv run --extra dev pytest -q                  # in parallel, ~40s; -n0 for serial
 uv run --extra dev python .github/gate.py
 ```
 
-CI runs the suite on macOS and Ubuntu, under Python 3.11 (the floor) and 3.13,
-for every pull request.
+CI runs the whole suite on macOS and Ubuntu, under Python 3.11 (the floor) and
+3.13, for every pull request that changes code or tests. It never runs a
+selection of the suite: nearly every test module reaches nearly every carryon
+module through its imports, so a selection would skip little and miss the
+failures that matter. `.github/scope.py` skips whole jobs instead (a docs-only
+change runs none), and the `ci` job is the one result to read.
+
+A pull request also fails if the lines it changes in `carryon/` are under 90%
+covered, or if total branch coverage drops below `fail_under` in
+`pyproject.toml`. To see both before pushing:
+
+```bash
+uv run --extra dev coverage run -m pytest -q
+uv run --extra dev coverage combine -q
+uv run --extra dev coverage report            # total, against fail_under
+uv run --extra dev coverage xml -q
+uvx diff-cover coverage.xml --compare-branch origin/main   # changed lines
+```
 
 ## The gate
 

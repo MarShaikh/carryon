@@ -31,7 +31,13 @@ Homepage = "https://github.com/MarShaikh/carryon"
 carryon = "carryon.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "ruff==0.17.6", "pyright==1.1.414"]
+dev = [
+    "pytest>=7",
+    "pytest-xdist==3.8.0",
+    "coverage==7.18.0",
+    "ruff==0.17.6",
+    "pyright==1.1.414",
+]
 
 [tool.setuptools.dynamic]
 # One place for the version: carryon/__init__.py, which `carryon --version`
@@ -44,6 +50,29 @@ include = ["carryon*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Every core, worksteal: most of the suite's time is spent waiting on git and
+# openssl subprocesses, so it runs ~5x faster in parallel. -n0 runs it serially.
+addopts = "-n auto --dist worksteal"
+
+# CI combines the four suite jobs' data and fails a pull request under either
+# line: the total below fail_under, or the lines it changed in carryon/ under
+# 90% (diff-cover, in tests.yml). fail_under only rises: when the total passes
+# it by a point, raise it.
+[tool.coverage.run]
+branch = true
+source = ["carryon"]
+parallel = true
+relative_files = true
+# carryon run by a test as a subprocess counts too
+patch = ["subprocess"]
+# the xdist controller runs no carryon code of its own
+disable_warnings = ["no-data-collected"]
+
+[tool.coverage.report]
+fail_under = 90
+precision = 1
+show_missing = true
+skip_covered = true
 
 # The gate: .github/gate.py runs ruff and pyright over the modules listed in
 # [tool.carryon.gate], and fails any of them over the line limit. A module joins
@@ -52,6 +81,7 @@ testpaths = ["tests"]
 max-lines = 400
 paths = [
     ".github/gate.py",
+    ".github/scope.py",
     "carryon/__init__.py",
     "carryon/adapters.py",
     "carryon/archive.py",

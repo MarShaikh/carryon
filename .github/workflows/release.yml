@@ -11,6 +11,10 @@ jobs:
   # commit that has not passed it.
   tests:
     uses: ./.github/workflows/tests.yml
+    # a called workflow gets no more than this
+    permissions:
+      contents: read
+      pull-requests: read
 
   build:
     needs: tests

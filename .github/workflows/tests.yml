@@ -1,25 +1,58 @@
 name: tests
 
 on:
-  # Only when something the suite tests has changed: a README or ADR edit
-  # runs nothing. Not on the push to main a merge makes, either - the PR
+  # Every pull request, so the `ci` job below always reports: a workflow left
+  # out by a paths filter reports nothing at all, and nothing reads the same as
+  # a webhook that never arrived. Which jobs a change needs is decided inside
+  # the run, by .github/scope.py. Not on the push to main a merge makes: the PR
   # already ran the same code, and release.yml reruns everything before a
-  # publish. Within a run it is still the whole suite: 53 of the 54 test
-  # modules import carryon, and the Linux-only failure #26 found was in a
-  # test of a module that change had not touched.
+  # publish.
   pull_request:
-    paths:
-      - "carryon/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - ".github/**"
-  # release.yml runs the whole suite as its gate
+  # release.yml runs every job as its gate
   workflow_call:
 
+# A new push to a pull request makes the run on the old one moot
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Which jobs this change calls for. Outside a pull request, all of them.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gate: ${{ steps.scope.outputs.gate }}
+      suite: ${{ steps.scope.outputs.suite }}
+      interop: ${{ steps.scope.outputs.interop }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          if [ -n "$PR" ]; then
+            # a rename counts at both ends: carryon/x.py moved out still changed carryon/
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)' > changed.txt
+          else
+            : > changed.txt
+          fi
+          python3 .github/scope.py < changed.txt | tee -a "$GITHUB_OUTPUT"
+
   # ruff, pyright strict and the line limit, over the modules listed in
   # pyproject.toml's [tool.carryon.gate]. See .github/gate.py.
   gate:
+    needs: scope
+    if: needs.scope.outputs.gate == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,10 +60,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: python -m pip install --quiet -e ".[dev]"
       - run: python .github/gate.py
 
+  # The whole suite, never a selection of it: 35 of carryon's 41 modules are
+  # reached by 43 or more of the 57 test modules, and the Linux-only failure
+  # #26 found was in a test of a module that change had not touched. It runs
+  # in parallel instead (addopts in pyproject.toml).
   suite:
+    needs: scope
+    if: needs.scope.outputs.suite == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -51,14 +92,75 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - run: python -m pip install --quiet -e ".[dev]"
-      - run: python -m pytest tests/ -q
+      - run: python -m coverage run -m pytest tests/ -q
+        env:
+          # absolute, so a carryon a test starts in another folder - the hook's
+          # detached job runs in $HOME - still writes its data here
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage
+      - name: One coverage file for this job
+        if: ${{ !cancelled() }}
+        run: |
+          python -m coverage combine --quiet
+          mv .coverage ".coverage.${{ matrix.os }}-${{ matrix.python }}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.python }}
+          path: .coverage.*
+          include-hidden-files: true
+          retention-days: 7
+
+  # All four suite jobs' coverage as one. A pull request fails here if the
+  # lines it changed in carryon/ are under 90% covered, or if the total falls
+  # under fail_under in pyproject.toml. Tests a change did not add can still
+  # cover it: the rule is about the lines, not about which file did it.
+  coverage:
+    needs: [scope, suite]
+    if: needs.suite.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # diff-cover compares against the base branch
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --quiet coverage==7.18.0 diff-cover==12.0.0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - run: python -m coverage combine --quiet
+      - run: python -m coverage xml --quiet
+      - name: Lines this pull request changed
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          diff-cover coverage.xml --compare-branch "origin/$BASE" \
+            --fail-under 90 --markdown-report diff-cover.md
+          status=$?
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+        shell: bash {0}
+      - name: Total
+        if: ${{ !cancelled() }}
+        run: |
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
+          python -m coverage report
 
   # An Archive sealed under one openssl has to open under the other: macOS
   # ships LibreSSL as `openssl`, Linux ships OpenSSL 3, and the suite above
   # only ever opens what the same machine sealed. See .github/interop.py.
   seal:
+    needs: scope
+    if: needs.scope.outputs.interop == 'true'
     strategy:
       matrix:
         include:
@@ -105,3 +207,21 @@ jobs:
           name: sealed-${{ matrix.from }}
       - run: tar -xf sealed.tar
       - run: PATH=/usr/bin:$PATH "${{ steps.python.outputs.python-path }}" .github/interop.py open sealed "${{ matrix.openssl }}"
+
+  # The one check to read, or to require in branch protection. A job the
+  # change did not call for was skipped, and skipped passes; a job that failed
+  # or was cancelled fails this. A scope job that failed skips everything
+  # after it, so it is listed too.
+  ci:
+    if: always()
+    needs: [scope, gate, suite, coverage, seal, open]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac
