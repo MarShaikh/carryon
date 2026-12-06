@@ -96,11 +96,11 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - run: python -m pip install --quiet -e ".[dev]"
-      # Twice the runner's 3-4 cores: most of a test's time is a wait on a
-      # git or openssl subprocess, which a worker spends idle.
       - run: python -m coverage run -m pytest tests/ -q
         env:
-          PYTEST_XDIST_AUTO_NUM_WORKERS: 8
+          # absolute, so a carryon a test starts in another folder - the hook's
+          # detached job runs in $HOME - still writes its data here
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage
       - name: One coverage file for this job
         if: ${{ !cancelled() }}
         run: |
