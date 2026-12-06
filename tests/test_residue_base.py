@@ -31,6 +31,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import archive, config, keyring, rekey, resolve, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
@@ -176,7 +177,7 @@ def test_a_dry_run_records_no_base(tmp_path):
 
 
 def test_raising_the_high_water_mark_keeps_the_bases(pair):
-    """_record_revision rewrites its Destination's entry whole, so Bases
+    """_raising the mark rewrites its Destination's entry, so Bases
     stored inside it would be wiped by every revision bump."""
     (memory(pair.home_a) / "extra.md").write_text("new note\n")
     assert sync.push(ns(apply=True), pair.home_a) == 0
@@ -214,8 +215,8 @@ def test_a_state_file_that_will_not_read_means_no_bases_and_one_warning(
     out = capsys.readouterr().out
     assert SKIP in out, "an edit with no readable Base was pushed anyway"
     assert stored_memory(pair)["memory/notes.md"] == NOTES
-    assert out.count("so for this run an edited memory file only travels if "
-                     "it adds to the end of the other copy.") == 1, \
+    assert out.count("an edited memory file only travels if it adds to the "
+                     "end of the other copy") == 1, \
         "the lost Bases were not said exactly once"
 
 

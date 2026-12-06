@@ -63,6 +63,7 @@ paths = [
     "carryon/fs.py",
     "carryon/lock.py",
     "carryon/model.py",
+    "carryon/state.py",
     "carryon/tars.py",
     "carryon/text.py",
 ]

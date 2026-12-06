@@ -15,8 +15,9 @@ rules went, in CONTEXT.md's words:
 
     pairing         Pairing - the one-time code, its two halves that never do
                     each other's job, and the payload it wraps
-    highwater       the High-water mark - how far into an Archive this
-                    machine has read, and what that answers
+    state           what this machine has seen of each Archive - the
+                    High-water mark, the Setup mark and the Bases - loaded
+                    once per command and saved once
     session         the Session - the smallest thing carryon moves as a unit,
                     settled member by member, one rule on both legs
     authentication  Authenticated - the tag over a Setup tree, and the one
@@ -52,7 +53,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from . import (archive, bases, capture, choosing, config, crypto, fs,
+from . import (archive, bases, state, capture, choosing, config, crypto, fs,
                destinations, history, keyring, lock, prompting,
                rekey, setup_mark)
 from .adapters import ADAPTERS
@@ -76,11 +77,6 @@ from .text import counted as _n, printable
 # about the whole tree and not one this file can answer about itself.
 from .authentication import (_index_setup_entry,  # noqa: F401
                              setup_freshness)
-from .highwater import (_STATE_REPORTED, _begin_command,  # noqa: F401
-                        _index_removed_note, _load_state, _no_state,
-                        _record_revision, _refuse_on_index_removal,
-                        _refuse_on_rollback, _rollback_note, _seen_revision,
-                        _state_path, _warn_on_rollback)
 from .pairing import (LOCATOR_CHARS, PAIR_ALPHABET,  # noqa: F401
                       PAIRING_TTL_SECONDS, SECRET_CHARS, new_pairing_code,
                       parse_pairing_code, _pairing_payload)
@@ -421,7 +417,7 @@ def _existing_config(args, home, leg: str, run: str, not_it: str,
     return cfg, True, spec, machine, path
 
 
-def _take_key(home, cfg, kept, spec, machine, master, revision,
+def _take_key(home, cfg, kept, spec, machine, master, seen, revision,
               key_file=False) -> None:
     """Store what a leg that takes a key has proved, config first.
 
@@ -435,7 +431,8 @@ def _take_key(home, cfg, kept, spec, machine, master, revision,
     if not kept:
         config.save(dataclasses.replace(cfg, destination=spec, machine=machine), home)
     keyring.store_master(master, home=home, key_file=key_file)
-    _record_revision(home, spec, revision)
+    seen.see(revision)
+    _ = state.save(seen)
 
 
 def _say_config(kept, path) -> None:
@@ -458,7 +455,6 @@ def _recover(args, home) -> int:
     until one does. Only after that is anything stored, so every refusal
     on the way leaves this machine exactly as it was.
     """
-    _begin_command()
     if not prompting.available():
         raise SystemExit(
             "--recover needs a terminal, because the recovery key is typed "
@@ -507,7 +503,8 @@ def _recover(args, home) -> int:
         print(f"recovery key accepted: it opened the Archive's Index at "
               f"{dest.describe()}.")
 
-    removed = _index_removed_note(home, spec, index)
+    seen = state.load(home, spec)
+    removed = state.removal_note(seen, index)
     if removed is not None:
         # Not _refuse_on_index_removal: its way out ends in a push, which a
         # machine with no key cannot make.
@@ -532,10 +529,9 @@ def _recover(args, home) -> int:
     # A rollback warns rather than refuses: recovery writes nothing to the
     # Archive a stale catalogue could damage, and refusing would strand a
     # user whose Destination really did lose a write - pull's reasoning.
-    _warn_on_rollback(home, spec, index)
+    state.warn_rolled_back(seen, index)
 
-    _take_key(home, cfg, kept, spec, machine, master,
-              index.revision,
+    _take_key(home, cfg, kept, spec, machine, master, seen, index.revision,
               getattr(args, "key_file", False))
     choosing.report(dest)
     print(f"recovered as {machine!r}: this machine opens the Archive again")
@@ -643,8 +639,9 @@ def _join(args, home) -> int:
     # there, and so does this (review finding 1), rather than leave the
     # next push to be the first to say so.
     revision = payload["index_revision"]
-    _warn_on_rollback(home, spec, archive.Index(revision=revision))
-    _take_key(home, cfg, kept, spec, machine, payload["master_key"], revision,
+    seen = state.load(home, spec)
+    state.warn_rolled_back(seen, archive.Index(revision=revision))
+    _take_key(home, cfg, kept, spec, machine, payload["master_key"], seen, revision,
               getattr(args, "key_file", False))
     choosing.report(dest)
     print(f"paired as {machine!r}: this machine now opens the Archive")
@@ -694,7 +691,6 @@ def push(args, home) -> int:
 
 
 def _push(args, home, held) -> int:
-    _begin_command()
     apply = bool(getattr(args, "apply", False))
     verbose = bool(getattr(args, "verbose", False))
     cfg, dest = _open_destination(home)
@@ -741,21 +737,20 @@ def _push(args, home, held) -> int:
     # Read before the mark below is written, because that write replaces a
     # state.json that would not read, and with it the warning that the
     # Bases in it were lost.
-    known_bases = bases.load(home, cfg.destination) if do_history else {}
+    st = held.enter_context(state.held(home, cfg.destination, keep=apply))
+    known_bases = st.bases if do_history else {}
     if apply:
         # Removal first: it is the more specific reading of the same missing
         # number, and it names what actually happened.
-        _refuse_on_index_removal(home, cfg.destination, index, "push")
-        _refuse_on_rollback(home, cfg.destination, index)
+        state.refuse_removed(st, index, "push")
+        state.refuse_rolled_back(st, index)
         # Recorded here rather than only beside save_index below, because
         # what the mark answers is 'has this machine ever read an Index at
         # this Destination' and it has, whether or not this push turns out
         # to change anything worth sealing.
-        _record_revision(home, cfg.destination,
-                         index.revision)
+        st.see(index.revision)
     else:
-        note = (_index_removed_note(home, cfg.destination, index)
-                or _rollback_note(home, cfg.destination, index))
+        note = state.removal_note(st, index) or state.rollback_note(st, index)
         if note:
             print(f"warning: {note}\n--apply will refuse until that is "
                   "sorted out.\n")
@@ -994,25 +989,21 @@ def _push(args, home, held) -> int:
         index_changed = True
     if apply and index_changed:
         archive.save_index(dest, master, index)
-        _record_revision(home, cfg.destination,
-                         index.revision)
+        st.see(index.revision)
     if apply and setup_pushed:
         # After the Index is sealed, so the mark never names a stamp the
         # Index does not. A partial Setup sealed a new stamp over part of
         # the stored one, so no digest of this machine's whole Setup
         # describes it, and the mark goes rather than lies (ADR-0015).
-        setup_mark.settle(
-            home, cfg.destination, setup_stamp,
-            setup_seen.get("digest")
+        st.setup_mark = setup_mark.settled(
+            setup_stamp, setup_seen.get("digest")
             if setup_mark.whole(setup_categories, want_agents) else None)
     if apply:
         # After the Index is sealed, so a Base never records an agreement
         # with a stored tree the Index does not name. A push replaces the
         # stored tree whole, so it replaces the project's Bases whole too.
-        bases.record(home, cfg.destination,
-                     {cwd: _member_bases(members)
-                      for cwd, members in agreed_bases.items()},
-                     replace=True)
+        st.bases.update({cwd: _member_bases(members)
+                         for cwd, members in agreed_bases.items()})
 
     # The report, in one place, so the two halves stay side by side. A
     # summary of what a user acts on, with the detail behind --verbose
@@ -1219,7 +1210,7 @@ def _backup_root(home) -> pathlib.Path:
             / f"{_utc_now()}-{crypto.new_stamp()}")
 
 
-def _settle_pulled_setup(home, spec, effective, staging, stamp, whole,
+def _settle_pulled_setup(home, st, effective, staging, stamp, whole,
                          short) -> None:
     """The Setup mark a pull leaves, after every write, so the digest is of
     this machine's Setup as the pull left it and the stamp is the Index's
@@ -1229,7 +1220,7 @@ def _settle_pulled_setup(home, spec, effective, staging, stamp, whole,
     nothing: this machine has seen that Setup and does not hold it, which is
     what a push would publish."""
     if not whole:
-        setup_mark.settle(home, spec, None, None)
+        st.setup_mark = None
         return
     digest, paths = setup_mark.capture_here(home, effective)
     if digest is not None:
@@ -1237,7 +1228,7 @@ def _settle_pulled_setup(home, spec, effective, staging, stamp, whole,
                   for p in staging.rglob("*") if p.is_file()}
         if short or set(paths) - stored:
             digest = setup_mark.UNSETTLED
-    setup_mark.settle(home, spec, stamp, digest)
+    st.setup_mark = setup_mark.settled(stamp, digest)
 
 
 def pull(args, home) -> int:
@@ -1257,8 +1248,12 @@ def pull(args, home) -> int:
     nobody reads is not a report. An object the Archive would not open still
     ends in the SystemExit above the return, its own channel.
     """
+    with contextlib.ExitStack() as held:
+        return _pull(args, pathlib.Path(home), held)
+
+
+def _pull(args, home, held) -> int:
     home = pathlib.Path(home)
-    _begin_command()
     apply = bool(getattr(args, "apply", False))
     force = bool(getattr(args, "force", False))
     # Per-item lines go through `say`, which prints only under --verbose;
@@ -1279,27 +1274,21 @@ def pull(args, home) -> int:
     cfg, dest = _open_destination(home)
     master = _require_master(home)
     index = archive.load_index(dest, master)
-    # Before the banner, because nothing has been read or written yet and the
-    # refusal is the whole of what this pull has to say.
-    _refuse_on_index_removal(home, cfg.destination, index, "pull")
+    st = held.enter_context(state.held(home, cfg.destination, keep=apply))
+    state.refuse_removed(st, index, "pull")
 
     print(f"Pulling from {dest.describe()}\n" if apply
           else f"Dry run: would pull from {dest.describe()}\n")
-    _warn_on_rollback(home, cfg.destination, index)
+    state.warn_rolled_back(st, index)
     # Read before the mark is raised, since recording this pull's revision
     # would make the rollback invisible to the Setup half below.
-    rolled_back = _rollback_note(home, cfg.destination, index)
-    # Before the mark is written, as on push: that write replaces a
-    # state.json that would not read.
-    known_bases = bases.load(home, cfg.destination) if do_history else {}
+    rolled_back = state.rollback_note(st, index)
+    known_bases = st.bases if do_history else {}
     # One directory per pull for every file it replaces, Setup items and
     # memory files alike, so everything one run wrote over is in one place.
     backup_root = _backup_root(home)
     if apply:
-        # A dry run is a plan and writes nothing under $HOME, high-water
-        # mark included; it still reads the mark to warn.
-        _record_revision(home, cfg.destination,
-                         index.revision)
+        st.see(index.revision)
 
     effective = _effective_adapters(cfg, home)
     # A pull not asked for the History reads none of it, here or from the
@@ -1690,9 +1679,12 @@ def pull(args, home) -> int:
                 _report_refused(c_refused, home, notes)
 
     if apply:
-        bases.record(home, cfg.destination, unchanged_bases, replace=True)
-        bases.record(home, cfg.destination, pulled_bases)
-        bases.record_filed(home, cfg.destination, filed_bases)
+        st.bases.update(unchanged_bases)
+        for cwd, members in pulled_bases.items():
+            st.bases.setdefault(cwd, {}).update(members)
+        for cwd, members in filed_bases.items():
+            if members:
+                st.filed.setdefault(cwd, {}).update(members)
 
     # Setup half: replace wholesale after a backup (ADR-0002), deferring to
     # whatever already owns a path (ADR-0007).
@@ -1770,7 +1762,7 @@ def pull(args, home) -> int:
                 "Setup: not restored - the Archive's Index has been rolled "
                 "back. Restore the newer Index, or, if the rollback was "
                 "deliberate, remove this Destination's entry from "
-                f"{_state_path(home)}.")
+                f"{st.path}.")
         elif not setups:
             # Three cases reach here and they do not give the same answer.
             # The sentence told two of them apart already while the exit
@@ -1938,7 +1930,7 @@ def pull(args, home) -> int:
                         f"{'written' if apply else 'to write'}")
                     if apply:
                         _settle_pulled_setup(
-                            home, cfg.destination, effective, staging,
+                            home, st, effective, staging,
                             setups[source].get("index_stamp"),
                             setup_mark.whole(setup_categories), leg_short)
         setup_lines += setup_notes
@@ -2165,11 +2157,12 @@ def _pair(home, cfg, dest, master) -> int:
     # to prevent, which is why the removal check runs first: past it, either
     # this machine has never seen an Index here, or there is one to read.
     index = archive.load_index(dest, master)
-    _refuse_on_index_removal(home, spec, index, "pair")
-    if index.absent:
-        archive.save_index(dest, master, index)
-    revision = index.revision
-    _record_revision(home, spec, revision)
+    with state.held(home, spec) as seen:
+        state.refuse_removed(seen, index, "pair")
+        if index.absent:
+            archive.save_index(dest, master, index)
+        revision = index.revision
+        seen.see(revision)
 
     code = new_pairing_code()
     parts = parse_pairing_code(code)  # the same split the joining machine does

@@ -25,9 +25,8 @@ from __future__ import annotations
 import os
 import pathlib
 
-from . import bases, config, fs, history
+from . import bases, config, fs, history, state
 from .text import printable
-from .highwater import _begin_command
 from .session import _rel_to_home
 from .setup_out import _canon_home
 
@@ -77,7 +76,7 @@ def _find(path, residues, sessions, home):
         "per-project memory file carryon carries, so nothing is filed for it")
 
 
-def _plan(path, found, home, spec):
+def _plan(path, found, home, seen: state.State):
     """(local, filed, project conflicts dir, cwd, member, Base) for one
     path, or a refusal. Every path is planned before anything changes, so
     one bad path leaves all of them as they were.
@@ -105,7 +104,7 @@ def _plan(path, found, home, spec):
                          f"copy at {printable(str(filed))} will not read - "
                          f"{state.why}")
     cwd = _canon_home(residue.cwd, home)
-    base = bases.filed_base(home, spec, cwd, rel)
+    base = seen.filed.get(cwd, {}).get(rel)
     if base is None:
         canon, _, _, _ = history.canonical_member(rel, state, home)
         base = bases.digest(canon)
@@ -156,7 +155,6 @@ def _list(found, home) -> int:
 
 def run(args, home) -> int:
     home = pathlib.Path(home)
-    _begin_command()
     apply = bool(getattr(args, "apply", False))
     cfg = config.load(home)
     if not cfg.destination:
@@ -166,11 +164,12 @@ def run(args, home) -> int:
     paths = getattr(args, "paths", None) or []
     if not paths:
         return _list(found, home)
-    plans, seen = [], set()
+    seen = state.load(home, cfg.destination)
+    plans, planned = [], set()
     for path in paths:
-        plan = _plan(path, found, home, cfg.destination)
-        if plan[1] not in seen:   # two spellings of one file resolve once
-            seen.add(plan[1])
+        plan = _plan(path, found, home, seen)
+        if plan[1] not in planned:   # two spellings of one file resolve once
+            planned.add(plan[1])
             plans.append(plan)
     for local, filed, stop, cwd, rel, base in plans:
         print(f"  resolve  ~/{printable(_rel_to_home(local, home))} - the "
@@ -178,7 +177,9 @@ def run(args, home) -> int:
               "is removed")
         if not apply:
             continue
-        if not bases.resolve_member(home, cfg.destination, cwd, rel, base):
+        seen.bases.setdefault(cwd, {})[rel] = base
+        _ = seen.filed.get(cwd, {}).pop(rel, None)
+        if not state.save(seen):
             # The Base IS the resolution. Without it the filed copy is the
             # only record of what was merged, so it stays, and the user is
             # not told the next push carries anything.

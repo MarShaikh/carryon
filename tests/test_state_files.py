@@ -64,6 +64,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import cli, config, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
@@ -194,7 +195,7 @@ def test_a_state_file_of_any_shape_is_a_warning_and_not_a_gate(
     parametrisation is not the thing doing the work. The other three were a
     traceback, a hang and a silence respectively.
     """
-    path = sync._state_path(configured)
+    path = state.path(configured)
     plant(path, shape)
 
     with time_limit():
@@ -250,11 +251,11 @@ def test_an_ordinary_config_and_state_file_still_load(configured, tmp_path,
     files on every command, so a gate that refused one of them would be a tool
     that does not start."""
     marks = {"destinations": {"dir:whatever": {"index_revision": 7}}}
-    sync._state_path(configured).write_text(json.dumps(marks))
+    state.path(configured).write_text(json.dumps(marks))
     capsys.readouterr()
 
     assert config.load(configured).machine == "machine-a"
-    assert sync._seen_revision(configured, "dir:whatever") == 7
+    assert state.load(configured, "dir:whatever").revision == 7
     assert run_command("list", tmp_path) == 0
 
     report = capsys.readouterr().out
@@ -269,7 +270,7 @@ def test_a_missing_state_file_is_still_the_ordinary_first_run(configured,
     report. The distinction the gate now draws is between no name at all and a
     name with nothing readable behind it - and this is the side of it that
     every freshly initialised machine is on."""
-    path = sync._state_path(configured)
+    path = state.path(configured)
     if path.exists():
         path.unlink()
     capsys.readouterr()
@@ -503,3 +504,51 @@ def test_an_honest_master_key_is_still_just_read(configured, tmp_path,
     with time_limit():
         assert cli.main(["push", "--apply"]) == 0
     assert "pushed" in capsys.readouterr().out
+
+
+# --- one State per command (docs/simplify-plan.md, abstraction 4) -------------
+
+
+def test_a_state_file_that_will_not_read_is_never_written_over(configured,
+                                                               tmp_path,
+                                                               capsys):
+    """The user is the one who can repair it, so a push that raised the mark
+    must leave the bytes it could not read exactly as they were."""
+    path = state.path(configured)
+    path.write_bytes(b"\xff\xfe not json")
+
+    assert run_command("push", tmp_path) == 0
+
+    assert path.read_bytes() == b"\xff\xfe not json"
+    assert "carryon will not write over it" in capsys.readouterr().out
+
+
+def test_saving_one_spec_keeps_every_other_spec_and_unknown_key(tmp_path):
+    path = state.path(tmp_path)
+    path.parent.mkdir()
+    other = {"destinations": {"dir:/b": {"index_revision": 3}},
+             "bases": {"dir:/b": {"~/b": {"MEMORY.md": "f" * 64}}},
+             "from_a_later_carryon": [1, 2]}
+    path.write_text(json.dumps(other))
+
+    seen = state.load(tmp_path, "dir:/a")
+    seen.see(5)
+    seen.bases["~/a"] = {"MEMORY.md": "e" * 64}
+    seen.setup_mark = state.SetupMark("stamp", "")
+    assert state.save(seen)
+
+    written = json.loads(path.read_text())
+    assert written["destinations"] == {"dir:/b": {"index_revision": 3},
+                                       "dir:/a": {"index_revision": 5}}
+    assert written["bases"]["dir:/b"] == other["bases"]["dir:/b"]
+    assert written["from_a_later_carryon"] == [1, 2]
+    reread = state.load(tmp_path, "dir:/a")
+    assert (reread.revision, reread.bases, reread.setup_mark) == (
+        5, {"~/a": {"MEMORY.md": "e" * 64}}, state.SetupMark("stamp", ""))
+
+
+def test_the_mark_never_goes_down(tmp_path):
+    seen = state.load(tmp_path, "dir:/a")
+    seen.see(9)
+    seen.see(4)
+    assert seen.revision == 9

@@ -35,6 +35,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
@@ -580,10 +581,10 @@ def test_state_nested_past_the_recursion_limit_is_nothing_seen_yet(
     a traceback rather than the zero the docstring promises - and it says so
     now instead of going quiet.
     """
-    path = sync._state_path(configured)
+    path = state.path(configured)
     path.write_text(deep_json())
 
-    assert sync._seen_revision(configured, "dir:whatever") == 0
+    assert state.load(configured, "dir:whatever").revision == 0
     assert "state.json" in capsys.readouterr().out, \
         "an unreadable high-water mark weakened a check without a word"
     assert sync.push(ns(apply=True), configured) == 0, \
@@ -802,12 +803,12 @@ def test_state_that_is_a_symlink_loop_says_so_rather_than_going_quiet(
     docstring says in as many words that it is never a gate AND never silent,
     because a mark that cannot be read is a check that has just got weaker.
     """
-    path = sync._state_path(configured)
+    path = state.path(configured)
     other = path.parent / "state-loop.json"
     path.symlink_to(other)
     other.symlink_to(path)
 
-    assert sync._seen_revision(configured, "dir:whatever") == 0
+    assert state.load(configured, "dir:whatever").revision == 0
     assert "state.json" in capsys.readouterr().out, \
         "an unreadable high-water mark weakened a check without a word"
 
@@ -824,12 +825,12 @@ def test_state_this_machine_cannot_reach_is_a_sentence_not_a_traceback(
     blocked = configured / ".carryon" / "blocked"
     blocked.mkdir(parents=True)
     (blocked / "state.json").write_text("{}")
-    path = sync._state_path(configured)
+    path = state.path(configured)
     path.symlink_to(blocked / "state.json")
     blocked.chmod(0o000)
 
     try:
-        assert sync._seen_revision(configured, "dir:whatever") == 0
+        assert state.load(configured, "dir:whatever").revision == 0
     finally:
         blocked.chmod(0o700)
 
@@ -843,13 +844,13 @@ def test_the_state_warning_is_said_once_per_command_not_once_per_process(
     the second command in one interpreter dropped the line entirely. That is
     the test suite, and any future in-process loop, and the set grows without
     bound besides."""
-    sync._state_path(configured).write_text(deep_json())
+    state.path(configured).write_text(deep_json())
 
     assert sync.push(ns(apply=True), configured) == 0
     assert "state.json" in capsys.readouterr().out
     # Written again because the first push repaired it: what is under test is
     # the set that remembers having said it, not the file.
-    sync._state_path(configured).write_text(deep_json())
+    state.path(configured).write_text(deep_json())
     assert sync.push(ns(apply=True), configured) == 0
     assert "state.json" in capsys.readouterr().out, \
         "the second command in the same process said nothing about the mark"
@@ -1169,7 +1170,7 @@ def test_the_high_water_mark_is_never_written_through_a_link(configured,
     is never a gate. A mark that cannot be written costs one check, and a push
     that stopped over it would cost the whole Snapshot.
     """
-    path = sync._state_path(configured)
+    path = state.path(configured)
     if path.exists() or path.is_symlink():
         path.unlink()
     elsewhere = tmp_dotfiles = configured.parent / "dotfiles" / "state.json"

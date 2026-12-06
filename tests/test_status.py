@@ -18,9 +18,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from tests.hostile_archive import record_revision  # noqa: E402
 from carryon import archive, cli, config, keyring, rekey, status, sync  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
-from carryon.highwater import _record_revision  # noqa: E402
 from tests.test_sync import (PROJ_REL, UUID_A, UUID_C, UUID_D, UUID_E,  # noqa: E402
                              UUID_F, build_home_a, build_home_b, link_home,
                              ns, tree_state)
@@ -272,7 +272,7 @@ def test_status_reads_the_index_and_no_object(two, capsys, monkeypatch):
 
 def test_a_rolled_back_index_is_warned_about_and_still_exit_0(two, capsys):
     home_a, _home_b, spec = two
-    _record_revision(home_a, spec, 10_000)
+    record_revision(home_a, spec, 10_000)
     code, out = run(home_a, capsys)
     assert code == 0
     assert "has been rolled back" in out

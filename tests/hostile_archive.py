@@ -42,7 +42,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import tars  # noqa: E402
+from carryon import state, tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      keyring, sync)
 from carryon.model import Config  # noqa: E402
@@ -61,6 +61,13 @@ SETUP_CATEGORIES = "config,capability,knowledge"
 def file_keyring(monkeypatch):
     """Never let a test near the real OS keychain."""
     monkeypatch.setattr(keyring, "_backend", lambda platform=None: "file")
+
+
+def record_revision(home, spec: str, revision: int) -> None:
+    """What a pull at `revision` leaves in state.json: the High-water mark, raised."""
+    seen = state.load(home, spec)
+    seen.see(revision)
+    assert state.save(seen)
 
 
 def ns(**kw) -> argparse.Namespace:
