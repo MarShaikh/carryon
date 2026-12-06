@@ -17,10 +17,11 @@ whose Setup a pull would lay down.
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 import re
 
-from . import archive, bases, history, resolve, setup_mark
+from . import archive, bases, history, hooks, resolve, setup_mark
 from .destinations.base import printable
 from .highwater import _begin_command, _index_removed_note, _rollback_note
 from .session import (_canonical_members, _digests_hash, _index_veto,
@@ -34,10 +35,29 @@ PUSH, PULL = "push", "pull"
 _PUSHED_AT = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)")
 
 
-def run(args, home) -> int:
+@dataclasses.dataclass
+class Survey:
+    """What `status` found, before anything is printed. The session-end hook
+    records the parts a session start reports (ADR-0019)."""
+
+    dest: object
+    note: str
+    refused: tuple
+    items: list          # (PUSH or PULL, label)
+    filed_memory: list
+    filed_sessions: list
+    setup_lines: list
+    setup_from: str      # the machine whose newer Setup a pull would bring
+
+    @property
+    def to_pull(self) -> int:
+        return sum(1 for direction, _ in self.items if direction == PULL)
+
+
+def survey(home) -> Survey:
+    """Compare this machine with the Archive's Index. Reads only, prints
+    nothing; refuses with SystemExit where status itself would."""
     home = pathlib.Path(home)
-    _begin_command()
-    verbose = bool(getattr(args, "verbose", False))
     cfg, dest = _open_destination(home)
     master = _require_master(home)
     spec = cfg["destination"]
@@ -48,16 +68,7 @@ def run(args, home) -> int:
     # nothing, and the High-water mark stays where it was.
     note = (_index_removed_note(home, spec, index)
             or _rollback_note(home, spec, index))
-    if note:
-        print(f"warning: {note}\n")
     refused = archive.index_refusals(index)
-    if refused:
-        print(f"{len(refused)} entr{'y' if len(refused) == 1 else 'ies'} in "
-              "the Archive's Index couldn't be read - left out below:")
-        for refusal in refused:
-            print(f"  {printable(str(refusal.key))}: "
-                  f"{printable(refusal.why)}")
-        print()
     # Per catalogue, as push keeps them: a cwd and a UUID are different
     # namespaces, and a refusal in one must not hide a key in the other.
     unreadable = {name: {r.key for r in refused if r.catalogue == name}
@@ -74,7 +85,33 @@ def run(args, home) -> int:
              + _projects(index, found, effective, home, spec,
                          unreadable["projects"],
                          {_canon_home(r.cwd, home) for r, _m, _p in memory}))
-    setup_lines = _setup(dest, index, home, effective, spec)
+    setup_lines, setup_from = _setup(dest, index, home, effective, spec)
+    return Survey(dest, note, tuple(refused), items, filed_memory,
+                  filed_sessions, setup_lines, setup_from)
+
+
+def run(args, home) -> int:
+    home = pathlib.Path(home)
+    _begin_command()
+    verbose = bool(getattr(args, "verbose", False))
+    found = survey(home)
+    dest, items = found.dest, found.items
+    filed_memory, filed_sessions = found.filed_memory, found.filed_sessions
+    setup_lines = found.setup_lines
+
+    if found.note:
+        print(f"warning: {found.note}\n")
+    refused = found.refused
+    if refused:
+        print(f"{len(refused)} entr{'y' if len(refused) == 1 else 'ies'} in "
+              "the Archive's Index couldn't be read - left out below:")
+        for refusal in refused:
+            print(f"  {printable(str(refusal.key))}: "
+                  f"{printable(refusal.why)}")
+        print()
+    failed = hooks.last_failure(home)
+    if failed:
+        print(f"{failed}\n")
 
     if not (items or filed_memory or filed_sessions or setup_lines):
         print(f"in step with {dest.describe()}")
@@ -249,19 +286,20 @@ def _filed(index, found, home) -> tuple:
 # --- the Setup ---------------------------------------------------------------
 
 
-def _setup(dest, index, home, effective, spec) -> list:
+def _setup(dest, index, home, effective, spec) -> tuple:
+    """(lines, the machine whose newer Setup a pull would bring, or None)."""
     here = setup_mark.digest_here(home, effective)
     mark = setup_mark.load(home, spec)
-    lines = []
+    lines, newer_from = [], None
     if here is None:
         # A pull does not capture this machine, so a refusal here does not
         # stop one, and another machine's newer Setup is still worth saying.
         lines.append("Setup: a push would refuse it - `carryon push` shows "
                      "why")
     elif mark is None:
-        return ["Setup: not known here until a full push or pull"]
+        return ["Setup: not known here until a full push or pull"], None
     if mark is None:
-        return lines
+        return lines, None
     changed_here = here is not None and here != mark["digest"]
     setups, _unusable = _setup_catalogue(dest, index)
     source, _ignored = _choose_setup_source(setups)
@@ -273,10 +311,11 @@ def _setup(dest, index, home, effective, spec) -> list:
             line += ("; it replaces the changes made here, after backing "
                      "them up")
         lines.append(line)
+        newer_from = source
     if changed_here:
         lines.append("Setup: changed here since your last push - run "
                      "`carryon push --apply` to send it")
-    return lines
+    return lines, newer_from
 
 
 def _when(pushed_at) -> str:

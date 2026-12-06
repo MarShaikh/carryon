@@ -94,8 +94,9 @@ carryon status          # what is out of step, and the command that fixes it
 carryon sync --apply    # carry chat sessions both ways: pull, then push
 ```
 
-Nothing runs on its own; carryon has no background process. `sync` moves only
-chat sessions and project memory. After changing settings or skills, push the Setup deliberately
+Nothing runs on its own unless you opt in: `carryon hooks install --apply`
+pushes chat sessions whenever a Claude Code session ends ([guide](docs/guide.md#pushing-when-a-session-ends)).
+`sync` moves only chat sessions and project memory. After changing settings or skills, push the Setup deliberately
 with `carryon push --apply`, and take it on the other machine with
 `carryon pull --apply`.
 

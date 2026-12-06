@@ -83,8 +83,35 @@ Setup: home-mac pushed changes (2026-10-19 09:12) - run `carryon pull --apply` t
 ```
 
 `in step with ...` means there is nothing to do. `--verbose` lists the Sessions
-and projects behind each count. Nothing runs on its own: carryon has no
-scheduler and no background process (ADR-0015).
+and projects behind each count. carryon has no scheduler and no background
+process (ADR-0015). The one thing you can opt in to is a hook, below.
+
+### Pushing when a session ends
+
+```bash
+carryon hooks install --apply
+```
+
+This adds two hooks to Claude Code's `~/.claude/settings.json`, keeping every
+other setting and hook you have (ADR-0019):
+
+- **When a session ends,** carryon pushes the History in the background, so
+  Claude Code is not kept waiting. It never pushes the Setup and never pulls.
+- **When a session starts,** if the last session end found Sessions to pull or
+  a newer Setup from another machine, you see one line naming the command. It
+  reads what the last session end recorded and does not go online, so it can
+  be one session out of date. The line is shown to you, not to the model.
+
+If a push from a hook fails (offline, a locked keychain, an unreachable
+Destination), nothing interrupts you. `carryon status` and the next session
+start say it failed, and `~/.carryon/hook.log` says why. Two pushes never run
+at once on one machine: a hook that finds another carryon command writing
+leaves the push to the next session end.
+
+The Setup carries `settings.json`, so pushing the Setup turns the hooks on
+wherever it is pulled. `carryon hooks uninstall --apply` followed by a Setup
+push turns them off everywhere. On a machine without carryon, or where it has
+not been set up, the hooks do nothing.
 
 ```bash
 carryon sync --apply
@@ -136,11 +163,13 @@ of step then is filed by `pull --apply`, and needs that same merge and
 | `pair` | mint a one-time code that hands another machine the master key, via the Destination |
 | `list` | show detected agents and what would be captured |
 | `doctor` | check for layout changes: entries no adapter recognises |
+| `hooks install` / `hooks uninstall` | add or remove the Claude Code hooks that push the History when a session ends and say what is waiting when one starts; every other hook is kept |
+| `hook session-end` / `hook session-start` | what those hooks run. Always exits 0 |
 | `handover codex claude-code` | carry Codex over to Claude Code on this machine: each Session becomes one `claude --resume` opens, `~/.codex/AGENTS.md` is imported from `~/.claude/CLAUDE.md`, and MCP servers are added with `claude mcp add-json`. For Claude Code to Codex, Codex's own `/import` does it |
 | `capture --out DIR` | capture a Setup into a local directory, in the clear, to read or diff: no Destination, no key, no History |
 | `encrypt` / `decrypt` | encrypt any file with a passphrase: a standalone cipher, nothing to do with an Archive |
 
-`push`, `pull`, `sync`, `resolve`, `handover` and `capture` print a plan and change nothing
+`push`, `pull`, `sync`, `resolve`, `hooks`, `handover` and `capture` print a plan and change nothing
 without `--apply`. `--help` on a subcommand lists its own flags (`--agent`,
 `--category`, `--map`, `--force`, `--verbose`). `--verbose` lists each file
 and Session behind a summary.
@@ -236,6 +265,9 @@ On each machine, everything lives under `~/.carryon/`:
 | `state.json` | what this machine has seen of each Archive: the highest Index revision (so a rolled-back Archive is noticed) and each memory file's Base |
 | `backups/` | every file a pull overwrote, one directory per pull |
 | `conflicts/` | the Archive's copy of anything two machines changed at once, waiting for you |
+| `archive.lock` | held while a command writes to the Archive, so two never write at once from this machine. The file stays; only the lock is released |
+| `hook.log` | one line for each time a hook could not push, and why |
+| `hook.json` | what the last session end found, for `status` and the next session start |
 | `master.key` | only on a machine with no OS keychain, or one set up with `init --key-file`; elsewhere the key is in the keychain under service `carryon` |
 
 At the Destination, everything sits under `carryon/`. The Index records which
