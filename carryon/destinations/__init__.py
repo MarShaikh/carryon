@@ -17,8 +17,9 @@ from .directory import DirectoryDestination
 from .git_repo import PROBE_SKIPPED, GitDestination, git_env
 from .rclone_remote import RcloneDestination
 
-__all__ = ["Destination", "DirectoryDestination", "GitDestination", "Key", "RcloneDestination",
-           "detect_candidates", "from_spec", "missing_container", "parse_key", "probe_skipped"]
+__all__ = ["SPEC_FORMS", "Destination", "DirectoryDestination", "GitDestination", "Key",
+           "RcloneDestination", "detect_candidates", "from_spec", "missing_container",
+           "parse_key", "probe_skipped"]
 
 SPEC_FORMS = ("a path ('/...', '~/...', 'dir:PATH'), a git remote ('git:URL', 'git@...', "
               "'ssh://...', '...*.git'), or 'rclone:remote:path'")

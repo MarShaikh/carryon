@@ -1151,3 +1151,26 @@ def test_a_residue_record_this_machine_cannot_read_is_never_overwritten(
     assert dest.read(archive.project_key(master, cwd)) == stored_before, \
         "a record this machine could not read was taken for no record, and " \
         "the Archive's copy of the memory was overwritten"
+
+
+@pytest.mark.parametrize("compression", ["gz", "bz2", "xz"])
+def test_a_compressed_tar_is_refused_not_decompressed(compression):
+    """pack() writes a plain tar and nothing else. Reading a compressed one would
+    decompress whatever a key holder's damaged object holds, and a broken
+    stream raises zlib/lzma errors outside the ones tar_members turns into a
+    sentence (ADR-0009)."""
+    import io
+    import tarfile
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode=f"w:{compression}") as tar:
+        info = tarfile.TarInfo("settings.json")
+        info.size = 2
+        tar.addfile(info, io.BytesIO(b"{}"))
+    for data in (buffer.getvalue(), buffer.getvalue()[:-8] + b"\0" * 8):
+        with pytest.raises(tars.ObjectRefused):
+            list(tars.tar_members(data))
+
+
+@pytest.mark.parametrize("name", ["", ".", "./"])
+def test_a_member_named_for_the_root_itself_is_refused(name):
+    assert tars.member_refusal(name) is not None

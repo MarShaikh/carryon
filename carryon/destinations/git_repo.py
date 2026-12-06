@@ -16,7 +16,7 @@ from pathlib import Path
 from carryon import fs
 from carryon.text import printable
 
-from .base import Key, report_skipped
+from .base import Key, parse_key, report_skipped
 from .directory import DirectoryDestination
 
 AUTHOR = "carryon"
@@ -59,7 +59,8 @@ class GitDestination:
         self.home = Path(home) if home else Path.home()
         self.slug = hashlib.sha256(url.encode()).hexdigest()[:16]
         self.clone_dir = self.root = fs.state_dir(self.home) / "git" / self.slug
-        self._clone = DirectoryDestination(self.clone_dir, hidden=frozenset({".git"}))
+        self._clone = DirectoryDestination(self.clone_dir, hidden=frozenset({".git"}),
+                                           label=self.describe())
 
     def describe(self) -> str:
         return f"git repository {self.url}"
@@ -151,6 +152,7 @@ class GitDestination:
         return found
 
     def read(self, key: str) -> bytes | None:
+        key = parse_key(key)  # a bad key is refused before git is asked anything
         self._sync()
         return self._clone.read(key)
 
@@ -159,6 +161,7 @@ class GitDestination:
         return self._clone.list(prefix)
 
     def write(self, key: str, data: bytes) -> None:
+        key = parse_key(key)
         self._sync()
         self._clone.write(key, data)
         self._commit_push(f"carryon: write {key}")
@@ -177,8 +180,10 @@ class GitDestination:
             "to, and repeating one is free.")
 
     def delete(self, key: str) -> bool:
+        key = parse_key(key)
         self._sync()
-        _ = self._clone.delete(key)
+        if not self._clone.delete(key):
+            return False  # the clone said why; there is nothing to commit
         self._commit_push(f"carryon: delete {key}")
         if key not in self._committed():
             return True

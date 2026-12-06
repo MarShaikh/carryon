@@ -22,6 +22,8 @@ def member_refusal(name: str) -> str | None:
     if "\x00" in name:
         return "a name holding a NUL"
     path = PurePosixPath(name)
+    if not path.parts:
+        return "a name that is the root itself rather than a file under it"
     if path.is_absolute() or ".." in path.parts:
         return "a path that escapes the root it would be restored under"
     return None
@@ -34,7 +36,9 @@ def tar_members(tar_bytes: bytes, what: object = None) -> Iterator[tuple[str, by
                "Destination rather than tampering - nothing was read from it. Push it again from "
                "a machine that still holds it, or restore an earlier copy of the Archive.")
     try:
-        with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
+        # "r:" reads a plain tar only: pack() writes nothing else, and auto-detected compression
+        # would raise outside the errors below and decompress whatever it is handed.
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tar:
             files = [member for member in tar.getmembers() if member.isfile()]
             bad = next(((m.name, why) for m in files
                         if (why := member_refusal(m.name)) is not None), None)

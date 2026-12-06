@@ -65,19 +65,25 @@ def _child(at: int, name: str, *, create: bool) -> int:
     except OSError as exc:
         if exc.errno not in (errno.ENOTDIR, errno.ELOOP):
             raise
-        if stat.S_ISLNK(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode):
+        try:
+            linked = stat.S_ISLNK(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode)
+        except OSError:
+            raise exc from None  # gone since the open: answer what the open said
+        if linked:
             raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), name) from exc
         raise
 
 
 class DirectoryDestination:
-    def __init__(self, root: Path | str, *, hidden: frozenset[str] = frozenset()) -> None:
+    def __init__(self, root: Path | str, *, hidden: frozenset[str] = frozenset(),
+                 label: str = "") -> None:
         super().__init__()
         self.root = Path(root).expanduser()
         self.hidden = hidden  # names under the root that are not objects
+        self.label = label or f"directory {self.root}"  # what reports call it
 
     def describe(self) -> str:
-        return f"directory {self.root}"
+        return self.label
 
     def _skip(self, key: str, why: str) -> None:
         report_skipped(self.describe(), key, why)
@@ -197,7 +203,8 @@ class DirectoryDestination:
 
     def _entries(self, directory: Path, rel: str) -> Iterator[tuple[os.DirEntry[str], str]]:
         try:
-            entries = list(os.scandir(directory))
+            with os.scandir(directory) as listing:
+                entries = list(listing)
         except OSError as exc:
             if exc.errno not in _ABSENT:
                 self._skip(rel or ".", why_failed(exc, "the directory")

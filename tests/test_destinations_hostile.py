@@ -563,6 +563,46 @@ def test_git_write_is_still_atomic_and_committed(tmp_path):
         "a tmp file was left in the clone for git to commit"
 
 
+def test_git_names_itself_not_its_clone_when_it_skips(tmp_path, capsys):
+    """The clone is a directory walk, but the user chose a git repository: a
+    skip line naming ~/.carryon/git/<slug> points them at the wrong thing."""
+    dest = make_git_dest(tmp_path)
+    capsys.readouterr()
+    os.mkfifo(dest.clone_dir / "carryon" / "setups" / "mac" / "pipe.md")
+
+    with time_limit(what="the git Destination never came back from the pipe"):
+        assert dest.read(SETUP_PREFIX + "/pipe.md") is None
+    out = capsys.readouterr().out
+    assert f"git repository {dest.url}" in out
+    assert str(dest.clone_dir) not in out, "the skip named the clone, not the repository"
+
+
+def test_git_delete_the_clone_refused_commits_nothing(tmp_path, capsys,
+                                                      monkeypatch):
+    """A delete the local walk refuses has nothing to commit, and must not
+    report success or a second, contradicting reason."""
+    dest = make_git_dest(tmp_path)
+    capsys.readouterr()
+    monkeypatch.setattr(dest._clone, "delete", lambda _key: False)
+    pushed = []
+    monkeypatch.setattr(dest, "_commit_push", pushed.append)
+
+    assert dest.delete("carryon/setups/mac/settings.json") is False
+    assert not pushed, "a refused delete was still committed and pushed"
+
+
+@pytest.mark.parametrize("verb", ["read", "write", "delete"])
+def test_git_refuses_a_bad_key_before_asking_git_anything(tmp_path, verb):
+    """A bad key is the caller's mistake: it must fail as one, not as a clone
+    of a remote that may not even answer."""
+    dest = GitDestination(str(tmp_path / "no-such-origin.git"), home=tmp_path / "home")
+    args = ("../escape",) + ((b"x",) if verb == "write" else ())
+
+    with pytest.raises(ValueError, match="bad Destination key"):
+        getattr(dest, verb)(*args)
+    assert not dest.clone_dir.exists(), "git was run for a key that was refused"
+
+
 def test_a_prefix_of_refusals_still_serves_the_one_real_object(tmp_path):
     """Every refusal above is a report line or a SystemExit; none of them is
     an OSError escaping the layer, and none of them costs the honest object
