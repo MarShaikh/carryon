@@ -11,25 +11,34 @@ on:
     paths:
       - "carryon/**"
       - "tests/**"
-      - "run_tests.py"
       - "pyproject.toml"
       - ".github/**"
   # release.yml runs the whole suite as its gate
   workflow_call:
 
 jobs:
+  # ruff, pyright strict and the line limit, over the modules listed in
+  # pyproject.toml's [tool.carryon.gate]. See .github/gate.py.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --quiet -e ".[dev]"
+      - run: python .github/gate.py
+
   suite:
     strategy:
       fail-fast: false
       matrix:
-        # ubuntu-24.04, not -latest: -latest became 26.04, whose system
-        # python3 is 3.14, and the run_tests.py step below runs that python.
-        # Python 3.14's pathlib changed two answers the suite asserts on
-        # (#50). Unpin once carryon is right on 3.14.
-        os: [macos-latest, ubuntu-24.04]
+        os: [macos-latest, ubuntu-latest]
+        # the floor in pyproject.toml, and the newest carryon is right on (#50)
+        python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
-    # Neither runner has a timeout of its own (see tests/test_harness.py),
-    # so a wedged fifo test would otherwise hold the job for six hours.
+    # a wedged fifo test would otherwise hold the job for six hours
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -39,41 +48,12 @@ jobs:
       - name: Not root
         run: test "$(id -u)" -ne 0
 
-      # run_tests.py exists for a bare machine: the system python3, no pytest,
-      # so its pytest stub is what runs. Prove the stub is what ran.
-      - name: run_tests.py (system python, no pytest)
-        run: |
-          if /usr/bin/python3 -c "import pytest" 2>/dev/null; then
-            echo "system python3 has pytest; run_tests.py would not use its stub"
-            exit 1
-          fi
-          set -o pipefail
-          /usr/bin/python3 run_tests.py | tee run_tests.log
-
       - uses: actions/setup-python@v5
-        if: ${{ !cancelled() }}
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
 
-      - name: pytest
-        if: ${{ !cancelled() }}
-        run: |
-          python -m pip install --quiet pytest
-          python -m pytest tests/ -q --junitxml=pytest.xml
-
-      - name: Both runners ran the same tests
-        if: ${{ !cancelled() }}
-        run: python .github/compare_runners.py pytest.xml run_tests.log
-
-      # pytest's own report can be cut short when a test misbehaves with the
-      # terminal; the files are the record of what each runner saw.
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: reports-${{ matrix.os }}
-          path: |
-            pytest.xml
-            run_tests.log
+      - run: python -m pip install --quiet -e ".[dev]"
+      - run: python -m pytest tests/ -q
 
   # An Archive sealed under one openssl has to open under the other: macOS
   # ships LibreSSL as `openssl`, Linux ships OpenSSL 3, and the suite above
@@ -88,9 +68,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.11"
       # /usr/bin first: the macOS image also carries Homebrew's OpenSSL 3,
       # and a user's Mac has only LibreSSL. interop.py checks which it got.
-      - run: PATH=/usr/bin:$PATH python3 .github/interop.py seal sealed "${{ matrix.openssl }}"
+      # The interpreter is named in full, since /usr/bin/python3 is older
+      # than carryon's floor on macOS.
+      - run: PATH=/usr/bin:$PATH "${{ steps.python.outputs.python-path }}" .github/interop.py seal sealed "${{ matrix.openssl }}"
       # a tarball keeps the Archive's modes; the artifact zip would not
       - run: tar -cf sealed.tar sealed
       - uses: actions/upload-artifact@v4
@@ -110,8 +96,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.11"
       - uses: actions/download-artifact@v4
         with:
           name: sealed-${{ matrix.from }}
       - run: tar -xf sealed.tar
-      - run: PATH=/usr/bin:$PATH python3 .github/interop.py open sealed "${{ matrix.openssl }}"
+      - run: PATH=/usr/bin:$PATH "${{ steps.python.outputs.python-path }}" .github/interop.py open sealed "${{ matrix.openssl }}"

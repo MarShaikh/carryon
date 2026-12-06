@@ -69,10 +69,6 @@ def write_rollout(home, lines, uuid=CODEX_UUID) -> pathlib.Path:
     return path
 
 
-# Guards rather than skip markers: run_tests.py's pytest stub has no skipif.
-HAS_TOML = handover.tomllib is not None
-
-
 @pytest.fixture
 def added(monkeypatch):
     """Every `claude mcp add-json` the run would have made, in place of the
@@ -391,8 +387,6 @@ def codex_config(home, text=CONFIG_TOML):
 
 
 def test_mcp_servers_go_through_claude_mcp_add(home, capsys, added):
-    if not HAS_TOML:
-        return
     codex_config(home)
     code, out = run(home, capsys)
     assert code == 1   # vault is named, not added
@@ -413,8 +407,6 @@ def test_mcp_servers_go_through_claude_mcp_add(home, capsys, added):
 
 def test_an_mcp_server_claude_code_already_has_is_left_alone(
         home, capsys, added):
-    if not HAS_TOML:
-        return
     codex_config(home)
     run(home, capsys)
     first = dict(added)
@@ -424,8 +416,6 @@ def test_an_mcp_server_claude_code_already_has_is_left_alone(
 
 
 def test_a_dry_run_adds_no_mcp_server(home, capsys, added):
-    if not HAS_TOML:
-        return
     codex_config(home)
     _code, out = run(home, capsys, apply=False)
     assert "Would add 2 MCP server(s)" in out
@@ -434,20 +424,7 @@ def test_a_dry_run_adds_no_mcp_server(home, capsys, added):
 
 def test_a_name_claude_code_would_take_as_a_flag_is_refused(
         home, capsys, added):
-    if not HAS_TOML:
-        return
     codex_config(home, '[mcp_servers."--scope"]\ncommand = "x"\n')
     code, out = run(home, capsys)
     assert code == 1 and added == {}
     assert "Claude Code does not take that name" in out
-
-
-def test_without_a_toml_reader_each_server_is_named_for_adding_by_hand(
-        home, capsys, added, monkeypatch):
-    monkeypatch.setattr(handover, "tomllib", None)
-    codex_config(home)
-    code, out = run(home, capsys)
-    assert code == 1 and added == {}
-    for name in ("docs", "tracker", "old", "vault"):
-        assert f"MCP server {name} - reading Codex's config.toml needs " \
-               "Python 3.11" in out
