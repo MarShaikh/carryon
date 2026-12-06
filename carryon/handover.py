@@ -43,6 +43,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tomllib
 import urllib.parse
 import uuid as uuidlib
 
@@ -51,10 +52,6 @@ from .adapters import ADAPTERS, is_installed
 from .destinations.base import printable
 from .session import _rel_to_home
 
-try:
-    import tomllib
-except ImportError:   # Python 3.9 and 3.10
-    tomllib = None
 
 CHECKED_AGAINST = {"codex": "0.128", "claude-code": "2.1"}
 TOOL_OUTPUT_CHARS = 300
@@ -281,7 +278,6 @@ HTTP_KEYS = {"url", "http_headers"}
 QUIET_KEYS = {"enabled", "startup_timeout_sec", "startup_timeout_ms",
               "tool_timeout_sec"}
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
-_SERVER_HEADER = re.compile(r"^\s*\[\s*mcp_servers\.([^\].]+)\s*\]", re.M)
 
 
 def _instructions(home, identities, apply):
@@ -383,14 +379,6 @@ def _mcp_servers(home, identities, apply):
     if why is not None:
         return [], [("~/.codex/config.toml", why)]
     text = data.decode("utf-8", errors="replace")
-    if tomllib is None:
-        names = _SERVER_HEADER.findall(text)
-        if not names:
-            return [], []
-        return [], [(f"MCP server {printable(n.strip())}",
-                     "reading Codex's config.toml needs Python 3.11 or "
-                     "later; add it with `claude mcp add` by hand")
-                    for n in names]
     try:
         servers = tomllib.loads(text).get("mcp_servers") or {}
     except (ValueError, RecursionError) as exc:

@@ -19,7 +19,7 @@ pipx install agent-carryon
 ```
 
 `uv tool install agent-carryon` works too. The package is `agent-carryon`; the
-command is `carryon`. You need macOS or Linux, Python 3.9 or newer, and
+command is `carryon`. You need macOS or Linux, Python 3.11 or newer, and
 `openssl`, which both already have. carryon has no Python dependencies.
 
 ## Two machines, five commands

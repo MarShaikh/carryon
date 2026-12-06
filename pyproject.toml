@@ -10,7 +10,7 @@ name = "agent-carryon"
 dynamic = ["version"]
 description = "Carry an AI coding agent's setup and chat history between machines. carryon reports what it sees and encrypts what it carries."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 keywords = ["claude-code", "codex", "codex-cli", "cursor", "sync", "migration", "dotfiles", "agents", "ai-agents"]
 classifiers = [
@@ -19,6 +19,7 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Topic :: Utilities",
 ]
 dependencies = []
@@ -30,7 +31,7 @@ Homepage = "https://github.com/MarShaikh/carryon"
 carryon = "carryon.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "ruff==0.17.6", "pyright==1.1.414"]
 
 [tool.setuptools.dynamic]
 # One place for the version: carryon/__init__.py, which `carryon --version`
@@ -43,3 +44,55 @@ include = ["carryon*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The gate: .github/gate.py runs ruff and pyright over the modules listed in
+# [tool.carryon.gate], and fails any of them over the line limit. A module joins
+# the list once it passes, and never leaves it. See docs/simplify-plan.md.
+[tool.carryon.gate]
+max-lines = 400
+paths = [
+    ".github/gate.py",
+    "carryon/__init__.py",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",        # the reasoning lives in docs/adr, not in docstrings
+    "COM812",   # conflicts with the formatter
+    "CPY001",   # no copyright header
+    "T201",     # a CLI prints
+    "S603",     # git, rclone and openssl are run on purpose,
+    "S607",     # found on PATH, with argument lists rather than a shell
+]
+
+[tool.ruff.lint.per-file-ignores]
+".github/*" = ["INP001"]   # scripts, not a package
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-bool-expr = 3
+max-branches = 8
+max-locals = 12
+max-nested-blocks = 3
+max-returns = 4
+max-statements = 40
+
+[tool.pyright]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+enableTypeIgnoreComments = false
+reportImplicitOverride = "error"
+reportImportCycles = "error"
+reportMissingSuperCall = "error"
+reportPropertyTypeMismatch = "error"
+reportUninitializedInstanceVariable = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedCallResult = "error"
