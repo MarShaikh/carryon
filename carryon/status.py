@@ -68,7 +68,7 @@ def survey(home) -> Survey:
     # nothing, and the High-water mark stays where it was.
     note = (_index_removed_note(home, spec, index)
             or _rollback_note(home, spec, index))
-    refused = archive.index_refusals(index)
+    refused = index.refused
     # Per catalogue, as push keeps them: a cwd and a UUID are different
     # namespaces, and a refusal in one must not hide a key in the other.
     unreadable = {name: {r.key for r in refused if r.catalogue == name}
@@ -160,7 +160,7 @@ def _pullable(meta, effective) -> bool:
 
 
 def _sessions(index, found, effective, home, unreadable, filed) -> list:
-    entries = index.get("sessions", {})
+    entries = index.sessions
     local = {}
     for session in found.sessions:
         local.setdefault(session.uuid, []).append(session)
@@ -212,7 +212,7 @@ def _session_direction(copies, entry, home):
 
 def _projects(index, found, effective, home, spec, unreadable,
               filed) -> list:
-    entries = index.get("projects", {})
+    entries = index.projects
     known = bases.load(home, spec)
     local = {_canon_home(r.cwd, home): r for r in found.residues if r.cwd}
     items = []
@@ -268,7 +268,7 @@ def _filed(index, found, home) -> tuple:
     this machine or the Index knows is counted as one."""
     memory = resolve.filed_memory(found, home)
     known = ({s.uuid for s in found.sessions}
-             | set(index.get("sessions", {})))
+             | set(index.sessions))
     sessions = []
     root = home / ".carryon" / "conflicts"
     for uuid in sorted(known):

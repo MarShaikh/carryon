@@ -58,7 +58,7 @@ def _relative_component_path(raw):
 
     The lexical half of the check both fields of a stored Setup item need: a
     string, relative, non-empty, free of '..'. Same refusal as
-    config._relative_to_home and destinations.base.require_key, applied to
+    config._relative_to_home and destinations.base.parse_key, applied to
     the one place those paths arrive from outside carryon.
 
     Length is part of the shape here, because the question the callers really

@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import archive, crypto  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -49,17 +50,17 @@ def dest(tmp_path):
 
 def test_missing_index_is_a_fresh_empty_structure(dest):
     index = archive.load_index(dest, MASTER)
-    assert index == {"version": 1, "sessions": {}, "projects": {}, "setups": {}}
+    assert index == archive.Index()
 
 
 def test_fresh_index_is_not_shared_state(dest):
-    archive.load_index(dest, MASTER)["sessions"]["x"] = {}
-    assert archive.load_index(dest, MASTER)["sessions"] == {}
+    archive.load_index(dest, MASTER).sessions["x"] = {}
+    assert archive.load_index(dest, MASTER).sessions == {}
 
 
 def test_index_round_trips_through_real_encryption(dest):
     index = archive.load_index(dest, MASTER)
-    index["sessions"][UUID] = make_meta()
+    index.sessions[UUID] = make_meta()
     archive.save_index(dest, MASTER, index)
 
     assert archive.load_index(dest, MASTER) == index
@@ -325,14 +326,14 @@ def test_tree_hash_depends_only_on_content_and_relpaths(tmp_path):
     files = {"main.jsonl": b"line\n", "sub/agent.jsonl": b"other\n"}
     a = build_tree(tmp_path / "a", files)
     b = build_tree(tmp_path / "b", dict(reversed(list(files.items()))))
-    assert archive.tree_hash(a) == archive.tree_hash(b), \
+    assert tars.tree_hash(a) == tars.tree_hash(b), \
         "the same tree at two roots must hash identically"
 
 
 def test_tree_hash_changes_with_content_and_with_renames(tmp_path):
-    base = archive.tree_hash(build_tree(tmp_path / "a", {"main.jsonl": b"line\n"}))
-    changed = archive.tree_hash(build_tree(tmp_path / "b", {"main.jsonl": b"LINE\n"}))
-    renamed = archive.tree_hash(build_tree(tmp_path / "c", {"other.jsonl": b"line\n"}))
+    base = tars.tree_hash(build_tree(tmp_path / "a", {"main.jsonl": b"line\n"}))
+    changed = tars.tree_hash(build_tree(tmp_path / "b", {"main.jsonl": b"LINE\n"}))
+    renamed = tars.tree_hash(build_tree(tmp_path / "c", {"other.jsonl": b"line\n"}))
     assert base != changed
     assert base != renamed
 
@@ -340,9 +341,9 @@ def test_tree_hash_changes_with_content_and_with_renames(tmp_path):
 def test_tree_hash_of_empty_trees_is_stable(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    empty = archive.tree_hash(tmp_path / "a")
-    assert empty == archive.tree_hash(tmp_path / "b")
-    assert empty != archive.tree_hash(
+    empty = tars.tree_hash(tmp_path / "a")
+    assert empty == tars.tree_hash(tmp_path / "b")
+    assert empty != tars.tree_hash(
         build_tree(tmp_path / "c", {"f": b""}))
 
 
@@ -351,6 +352,6 @@ def test_needs_push_truth_table(dest):
     assert archive.needs_push(index, UUID, "a" * 64) is True, \
         "an unknown Session always needs a push"
 
-    index["sessions"][UUID] = make_meta()  # tree_hash is 'a' * 64
+    index.sessions[UUID] = make_meta()  # tree_hash is 'a' * 64
     assert archive.needs_push(index, UUID, "a" * 64) is False
     assert archive.needs_push(index, UUID, "c" * 64) is True

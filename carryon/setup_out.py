@@ -497,16 +497,4 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
             (base / "RESTORE.md").write_text(restore.build_restore(merged))
         (base / archive.SETUP_STAMP_NAME).write_bytes(
             archive.stamp_bytes(pushed_at, stamp))
-        _note_plaintext_removed(
-            machine, archive.put_setup(dest, master, machine, base))
-
-
-def _note_plaintext_removed(machine: str, count: int) -> None:
-    """Say so when a push removed a Setup left in the clear before ADR-0014.
-
-    Deleting files at the Destination without a word would leave the user
-    wondering where they went, and the fact they existed is worth knowing:
-    the Setup was readable there until this push."""
-    if count:
-        print(f"Removed {count} unencrypted Setup file(s) an older carryon "
-              f"left under {printable(archive.setup_prefix(machine))}/")
+        archive.put_setup(dest, master, machine, base)

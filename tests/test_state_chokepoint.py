@@ -871,15 +871,18 @@ ALLOWED_READS = {
         "own - the stored half came out of a sealed object under the master "
         "key, the staged half through the capture gate",
         ("read_bytes", "shutil.copyfile")),
-    ("archive.py", "tree_hash"): ("a Setup tree carryon staged",
-                                  ("read_bytes",)),
-    ("destinations/base.py", "_at_open"): (
-        "the openat walk over a Destination's own tree (ADR-0009)",
-        ("open", "open")),
-    ("destinations/base.py", "_at_child"): (
+    ("tars.py", "tree_hash"): ("a Setup tree carryon staged",
+                               ("read_bytes",)),
+    ("destinations/directory.py", "read"): (
+        "the openat walk over a Destination's own tree (ADR-0009), at the leaf",
+        ("open",)),
+    ("destinations/directory.py", "_replace"): (
+        "the in-flight file beside the leaf, O_EXCL|O_NOFOLLOW, which reads nothing",
+        ("open",)),
+    ("destinations/directory.py", "_child"): (
         "the same walk, one component down", ("open",)),
-    ("destinations/base.py", "_descend"): ("the same walk, at its root",
-                                           ("open",)),
+    ("destinations/directory.py", "_descend"): ("the same walk, at its root",
+                                                ("open",)),
 }
 
 
@@ -921,19 +924,23 @@ ALLOWED_WRITES = {
         "the write chokepoint itself - it asks owner_of about the ancestors, "
         "opens the leaf O_NOFOLLOW, and answers for the descriptor before it "
         "truncates anything", ("write",)),
-    ("destinations/base.py", "_local_write"): (
-        "inside that walk, on a descriptor it opened", ("write",)),
-    ("destinations/rclone_remote.py", "_write_blob"): (
+    ("destinations/directory.py", "_replace"): (
+        "inside that walk, on a descriptor it opened, then the atomic rename of the in-flight "
+        "file into place (ADR-0009)", ("os.rename", "write")),
+    ("destinations/git_repo.py", "write"): (
+        "the directory walk over carryon's own clone, then checked against the commit",
+        ("write",)),
+    ("destinations/rclone_remote.py", "write"): (
         "a temp file this call made, handed to rclone", ("write",)),
     ("archive.py", "save_index"): ("Destination.write, the Archive chokepoint",
                                    ("write",)),
-    ("archive.py", "_put_object"): (
+    ("archive.py", "_put"): (
         "Destination.write, the Archive chokepoint", ("write",)),
     ("archive.py", "put_setup"): (
         "Destination.write, the Archive chokepoint - a Setup is one sealed "
         "object now, so it goes out the same door a Session does (ADR-0014) "
         "rather than through the tree walk", ("write",)),
-    ("archive.py", "unpack_into"): (
+    ("tars.py", "unpack_into"): (
         "a directory the CALLER just made and owns: a TemporaryDirectory in "
         "_push_partial_setup, carryon's own staging root in sync.pull, both "
         "answered for before this is called. What this function answers for "
@@ -953,10 +960,6 @@ ALLOWED_WRITES = {
         "carryon's own staging tree, under a staging root config."
         "state_write_path answered for", ("write_bytes", "write_text",
                                           "write_text")),
-    ("destinations/base.py", "_at_replace"): (
-        "the atomic rename of an in-flight blob into place, inside the "
-        "descriptor the openat walk ended on (ADR-0009)",
-        ("os.rename", "os.replace")),
     ("setup_out.py", "_push_partial_setup"): (
         "the merged overlay tree, a TemporaryDirectory this call made: this "
         "push's slice copied over the stored one, then the merged MANIFEST, "
@@ -1004,9 +1007,11 @@ ALLOWED_REMOVALS = {
         "cannot be mistaken for a successful one", ("unlink",)),
     ("crypto.py", "_run_bytes"): ("a TemporaryDirectory this call made",
                                   ("shutil.rmtree",)),
-    ("destinations/base.py", "_at_unlink"): (
+    ("destinations/directory.py", "_unlink_object"): (
         "an Archive object, inside the openat walk (ADR-0009) - the push "
-        "side of a mirror, never a local file", ("os.unlink", "os.unlink")),
+        "side of a mirror, never a local file", ("os.unlink",)),
+    ("destinations/directory.py", "_replace"): (
+        "the in-flight file a failed write leaves beside the object", ("os.unlink",)),
     ("destinations/git_repo.py", "_sync"): (
         "carryon's own clone under ~/.carryon/git, which "
         "fs.state_write_path answered for. Twice, because the clone is "
@@ -1015,7 +1020,7 @@ ALLOWED_REMOVALS = {
         "and the sweep that stops a half-clone being taken for a stale one "
         "has to cover both",
         ("shutil.rmtree", "shutil.rmtree")),
-    ("destinations/rclone_remote.py", "_write_blob"): (
+    ("destinations/rclone_remote.py", "write"): (
         "the temp file this call handed to rclone", ("unlink",)),
     ("keyring.py", "forget_master"): (
         "the fallback master key, which is the whole of what that command "

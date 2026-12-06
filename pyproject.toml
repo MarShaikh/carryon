@@ -54,9 +54,16 @@ paths = [
     ".github/gate.py",
     "carryon/__init__.py",
     "carryon/adapters.py",
+    "carryon/archive.py",
+    "carryon/destinations/__init__.py",
+    "carryon/destinations/base.py",
+    "carryon/destinations/directory.py",
+    "carryon/destinations/git_repo.py",
+    "carryon/destinations/rclone_remote.py",
     "carryon/fs.py",
     "carryon/lock.py",
     "carryon/model.py",
+    "carryon/tars.py",
     "carryon/text.py",
 ]
 

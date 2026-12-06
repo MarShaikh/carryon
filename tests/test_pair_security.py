@@ -220,7 +220,7 @@ def test_a_project_residue_served_as_a_session_is_refused(dest):
 
 def test_the_index_served_as_a_session_is_refused(dest):
     key = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
-    archive.save_index(dest, MASTER, archive.fresh_index())
+    archive.save_index(dest, MASTER, archive.Index())
 
     dest.write(key, dest.read(archive.INDEX_KEY))
     with pytest.raises(SystemExit):
@@ -319,7 +319,7 @@ def test_a_dry_run_pull_writes_no_high_water_mark(tmp_path, capsys):
     state = home / ".carryon" / "state.json"
     dest = DirectoryDestination(tmp_path / "archive")
     archive.save_index(dest, keyring.fetch_master(home=home),
-                       archive.fresh_index())
+                       archive.Index())
 
     sync.pull(ns(), home)
     assert not state.exists()

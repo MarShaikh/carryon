@@ -577,7 +577,7 @@ def test_the_writer_leaves_the_bytes_it_refuses_exactly_as_it_found_them(
 
 def test_the_writer_refuses_something_that_is_not_an_ordinary_file(tmp_path):
     """A named pipe answers open() by waiting for a reader that may never come.
-    config.read_carryable refuses one, destinations/base refuses one, and
+    config.read_carryable refuses one, destinations/directory.py refuses one, and
     capture.tree_files refuses one; the restore leg's writer did not - so a
     mkfifo in a project directory, which needs no key and no Destination
     access, was a pull that never returned and printed nothing."""

@@ -124,7 +124,7 @@ def _machine_name_refusal(machine: str):
     Every name here comes out of the Destination's own listing, which makes it
     input: it is only a machine as far as this machine can act on it. A name
     carryon cannot put back into a key - a backslash, a '..', a NUL, all of
-    them legal on some filesystem - is one require_key refuses, and left to
+    them legal on some filesystem - is one parse_key refuses, and left to
     the next read it would surface as a ValueError aborting a pull that had
     already written a History to $HOME.
 
@@ -171,7 +171,7 @@ def _vouched_machines(index, machines) -> dict:
     machine they were expecting. Removing it should be a decision, not a
     side effect, which is why it is pinned by a test.
     """
-    entries = index.get("setups", {})
+    entries = index.setups
     if not isinstance(entries, dict):
         return {}
     vouched = {m: m for m in machines if m in entries}
@@ -216,7 +216,7 @@ def _setup_catalogue(dest, index) -> tuple:
         # so the user is told it is there and why nothing can be done with it,
         # rather than the Archive appearing to hold no Setups at all.
         machines.add(rest.partition("/")[0])
-    entries = index.get("setups", {})
+    entries = index.setups
     if not isinstance(entries, dict):
         entries = {}
     vouched = _vouched_machines(index, machines)
@@ -264,10 +264,7 @@ def _index_setup_names(index) -> list:
     Non-empty means a master key holder has pushed a Setup to this Archive at
     some point - the fact _no_setup_source_note uses to tell a deletion from
     an Archive that never held one."""
-    entries = index.get("setups") if isinstance(index, dict) else None
-    if not isinstance(entries, dict):
-        return []
-    return sorted(name for name in entries if isinstance(name, str))
+    return sorted(index.setups)
 
 
 def _choose_setup_source(setups: dict) -> tuple:

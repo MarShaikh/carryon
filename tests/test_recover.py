@@ -559,14 +559,14 @@ def test_the_index_is_read_once(tmp_path, monkeypatch, capsys):
     key, spec, _ = founded_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     reads = []
-    real = destinations.directory.DirectoryDestination._read_blob
+    real = destinations.directory.DirectoryDestination.read
 
     def counting(self, key_):
         if key_ == archive.INDEX_KEY:
             reads.append(key_)
         return real(self, key_)
     monkeypatch.setattr(destinations.directory.DirectoryDestination,
-                        "_read_blob", counting)
+                        "read", counting)
     a_terminal(monkeypatch, key)
 
     assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),

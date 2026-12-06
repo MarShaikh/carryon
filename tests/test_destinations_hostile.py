@@ -60,7 +60,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, keyring, rekey, sync  # noqa: E402
-from carryon.destinations.base import require_key  # noqa: E402
+from carryon.destinations.base import parse_key  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from carryon.destinations.rclone_remote import RcloneDestination  # noqa: E402
@@ -372,11 +372,11 @@ def test_an_ancestor_carryon_cannot_traverse_does_not_raise(tmp_path, capsys):
 
 
 def test_a_key_holding_a_nul_is_refused_as_a_key(tmp_path, capsys):
-    """require_key is the rule every later syscall is held to, so it has to
+    """parse_key is the rule every later syscall is held to, so it has to
     refuse what those syscalls refuse. A NUL reaches os.lstat and comes back
     as ValueError from inside a read written to return None."""
     with pytest.raises(ValueError):
-        require_key("carryon/setups/mac/a\x00b")
+        parse_key("carryon/setups/mac/a\x00b")
 
     dest, _ = archive_with(tmp_path)
     assert dest.list("carryon/") == [SETUP_PREFIX + "/settings.json"]
@@ -563,6 +563,46 @@ def test_git_write_is_still_atomic_and_committed(tmp_path):
         "a tmp file was left in the clone for git to commit"
 
 
+def test_git_names_itself_not_its_clone_when_it_skips(tmp_path, capsys):
+    """The clone is a directory walk, but the user chose a git repository: a
+    skip line naming ~/.carryon/git/<slug> points them at the wrong thing."""
+    dest = make_git_dest(tmp_path)
+    capsys.readouterr()
+    os.mkfifo(dest.clone_dir / "carryon" / "setups" / "mac" / "pipe.md")
+
+    with time_limit(what="the git Destination never came back from the pipe"):
+        assert dest.read(SETUP_PREFIX + "/pipe.md") is None
+    out = capsys.readouterr().out
+    assert f"git repository {dest.url}" in out
+    assert str(dest.clone_dir) not in out, "the skip named the clone, not the repository"
+
+
+def test_git_delete_the_clone_refused_commits_nothing(tmp_path, capsys,
+                                                      monkeypatch):
+    """A delete the local walk refuses has nothing to commit, and must not
+    report success or a second, contradicting reason."""
+    dest = make_git_dest(tmp_path)
+    capsys.readouterr()
+    monkeypatch.setattr(dest._clone, "delete", lambda _key: False)
+    pushed = []
+    monkeypatch.setattr(dest, "_commit_push", pushed.append)
+
+    assert dest.delete("carryon/setups/mac/settings.json") is False
+    assert not pushed, "a refused delete was still committed and pushed"
+
+
+@pytest.mark.parametrize("verb", ["read", "write", "delete"])
+def test_git_refuses_a_bad_key_before_asking_git_anything(tmp_path, verb):
+    """A bad key is the caller's mistake: it must fail as one, not as a clone
+    of a remote that may not even answer."""
+    dest = GitDestination(str(tmp_path / "no-such-origin.git"), home=tmp_path / "home")
+    args = ("../escape",) + ((b"x",) if verb == "write" else ())
+
+    with pytest.raises(ValueError, match="bad Destination key"):
+        getattr(dest, verb)(*args)
+    assert not dest.clone_dir.exists(), "git was run for a key that was refused"
+
+
 def test_a_prefix_of_refusals_still_serves_the_one_real_object(tmp_path):
     """Every refusal above is a report line or a SystemExit; none of them is
     an OSError escaping the layer, and none of them costs the honest object
@@ -589,7 +629,7 @@ def test_a_prefix_of_refusals_still_serves_the_one_real_object(tmp_path):
 # it likes on clone, and the clone sits at a FIXED depth under $HOME, so a
 # committed link of a fixed number of parent steps is the same read on every
 # machine that pulls. Everything below the clone's root - the walk, the read,
-# the write, the delete - comes from LocalTreeDestination and was probed to
+# the write, the delete - comes from DirectoryDestination and was probed to
 # death in the section above; what is left here is git itself, and git is
 # another program, so its OUTPUT is input the same way a listing is.
 #

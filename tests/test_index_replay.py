@@ -33,7 +33,7 @@ content (hooks, skills) landing in $HOME:
                    the pull leg had been correctly refusing.
 
 Plus the shape guard that stopped one level above where the code indexes:
-archive._validated proves each entry is an object, and the very next thing
+archive.parse_index proves each entry is an object, and the very next thing
 both legs do is take a required field out of it with [].
 
 Every home here is synthetic, the OS keychain is forced to the fallback file,
@@ -362,9 +362,9 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
     dest_root = tmp_path / "archive"
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
     index = open_index(home_a, dest_root)
-    index["sessions"]["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] = {
+    index.sessions["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] = {
         "agent": "claude-code", "cwd": "~/code/app", "tree_hash": "x"}
-    index["projects"]["~/code/app"] = {"agent": "claude-code",
+    index.projects["~/code/app"] = {"agent": "claude-code",
                                        "tree_hash": "x"}
     seal_index(home_a, dest_root, index)
 
@@ -404,7 +404,7 @@ def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
     assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     index = open_index(home_a, dest_root)
-    index["setups"]["machine-a"]["pushed_at"] = 17
+    index.setups["machine-a"]["pushed_at"] = 17
     seal_index(home_a, dest_root, index)
 
     home_b = build_home_b(tmp_path)
@@ -424,12 +424,12 @@ def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
 def test_an_index_setup_entry_that_is_not_an_object_is_a_report_line(
         tmp_path, capsys):
     """The same question one field up, kept honest: a catalogue whose entry is
-    not an object is refused by archive._validated with a sentence."""
+    not an object is refused by archive.parse_index with a sentence."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
     index = open_index(home_a, dest_root)
-    index["setups"]["machine-a"] = "not an object"
+    index.setups["machine-a"] = "not an object"
     seal_index(home_a, dest_root, index)
 
     home_b = build_home_b(tmp_path)
@@ -483,7 +483,7 @@ def test_no_setup_is_restored_when_the_index_names_none_but_exists(tmp_path,
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
     # a History-only push: revision >= 1, setups {} - no attacker needed
     assert sync.push(ns(apply=True, category="history"), home_a) == 0
-    assert not archive.index_is_absent(open_index(home_a, dest_root))
+    assert not open_index(home_a, dest_root).absent
     author_setup(dest_root, "attacker",
                  [item(".claude/settings.json", "claude/settings.json")],
                  files={"claude/settings.json": EVIL_SETTINGS})

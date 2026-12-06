@@ -219,7 +219,7 @@ def test_pairing_hands_over_the_revision_the_archive_stands_at(
     home_a, dest_spec = honest_machine(tmp_path, capsys)
     dest = DirectoryDestination(archive_root(tmp_path))
     master = keyring.fetch_master(home=home_a)
-    standing = archive.index_revision(archive.load_index(dest, master))
+    standing = archive.load_index(dest, master).revision
     assert standing >= 1
 
     home_b = join_machine(tmp_path, home_a, dest_spec, capsys)
@@ -358,7 +358,7 @@ def test_an_index_entry_that_is_not_an_object_is_refused_by_name(tmp_path):
     assert [r.key for r in index.refused] == [UUID_A]
     assert "list" in index.refused[0].why, \
         "the refusal does not say what was wrong with the entry"
-    assert list(index["sessions"]) == [sound], \
+    assert list(index.sessions) == [sound], \
         "the entry beside the damaged one went with it"
 
 
@@ -397,5 +397,5 @@ def test_an_index_missing_a_catalogue_altogether_is_filled_in(tmp_path):
 
     index = archive.load_index(dest, master)
 
-    assert index["sessions"] == {} and index["projects"] == {}
-    assert index["setups"] == {}
+    assert index.sessions == {} and index.projects == {}
+    assert index.setups == {}

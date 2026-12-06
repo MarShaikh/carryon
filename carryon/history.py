@@ -47,7 +47,7 @@ import pathlib
 import re
 import stat
 
-from . import fs, archive, config, rekey, secrets
+from . import fs, archive, tars, config, rekey, secrets
 
 
 # --- writing a member of a restored Session ----------------------------------
@@ -820,7 +820,7 @@ def pack_session(session, home):
 
     report = PackReport(len(entries), rewritten, text_replaced, malformed,
                         near, bare, non_utf8, tuple(credential_members))
-    return archive.pack(entries), report
+    return tars.pack(entries), report
 
 
 # --- unpack ------------------------------------------------------------------
@@ -830,7 +830,7 @@ def _expand_path(value: str, home, maps=()) -> str:
     """One canonical path -> local, matching expand_jsonl's value semantics.
 
     `value` is the Index's cwd on the pull leg, and that it is a string is
-    archive._validated's promise, made where the Index is opened - before a
+    archive.parse_index's promise, made where the Index is opened - before a
     byte of History has landed. Checking it again here would be the same rule
     in two places; what got the AttributeError out was the rule being in
     neither.
@@ -887,7 +887,7 @@ def unpack_session(tar_bytes: bytes, session_meta: dict, home, maps=(),
     which local Transcripts it would keep instead of leaving the user to infer
     it from a line about the tree.
 
-    The tar is opened through archive.tar_members rather than here, which is
+    The tar is opened through tars.tar_members rather than here, which is
     the same rule as every other reader of a stored tree: a plaintext that is
     not a tar is one named refusal wherever it is met, and this loop used to
     answer it with a bare tarfile.ReadError - out of a pull, from inside the
@@ -951,7 +951,7 @@ def unpack_session(tar_bytes: bytes, session_meta: dict, home, maps=(),
     non_utf8 = writes = 0
     deferred, refused, member_names = [], [], []
     kept, conflicted = [], []
-    for member_name, data in archive.tar_members(tar_bytes,
+    for member_name, data in tars.tar_members(tar_bytes,
                                                  session_meta.get("object")):
         name = pathlib.PurePosixPath(member_name)
         if name.is_absolute() or ".." in name.parts:
@@ -1168,7 +1168,7 @@ def _read_local(target):
 def tree_hash(session, home) -> str:
     """sha256 over the sorted (relpath, per-file sha256) pairs of a Session.
 
-    Same pairs and byte encoding as archive.tree_hash, but over the Session's
+    Same pairs and byte encoding as tars.tree_hash, but over the Session's
     declared files only - a project dir mixes several Sessions and residue,
     so hashing the whole dir would tie them together.
 

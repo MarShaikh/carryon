@@ -42,29 +42,30 @@ resource silently" quietly weaker for one Provider than for the rest.
 
 from __future__ import annotations
 
-from typing import Callable, NamedTuple, Optional, Tuple
+from collections.abc import Callable
+from typing import NamedTuple
 
 
 class Field(NamedTuple):
     """One thing a Provider needs: asked of the user, or derived."""
 
     key: str                                # the rclone config key, or _fed
-    question: Optional[str] = None          # asked when set
+    question: str | None = None          # asked when set
     secret: bool = False                    # asked without echo, never shown
-    default: Optional[str] = None
-    derive: Optional[Callable] = None       # answers dict -> value
+    default: str | None = None
+    derive: Callable | None = None       # answers dict -> value
 
 
 class Provider(NamedTuple):
     key: str            # short name in the menu and in tests
     name: str           # the line the user picks
     rclone_type: str    # rclone's TYPE argument
-    fixed: Tuple        # ((key, value), ...) - true of every account
-    fields: Tuple       # (Field, ...)
+    fixed: tuple        # ((key, value), ...) - true of every account
+    fields: tuple       # (Field, ...)
     place: str          # what the path half of the spec is called
     place_question: str
     place_costs: bool   # True when creating one is a billable resource
-    mkdir_flags: Tuple = ()  # what `rclone mkdir` needs on top of the config
+    mkdir_flags: tuple = ()  # what `rclone mkdir` needs on top of the config
 
 
 def _r2_endpoint(answers: dict) -> str:

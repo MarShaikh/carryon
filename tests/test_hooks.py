@@ -81,7 +81,7 @@ def archived_sessions(home, spec) -> set:
         index = archive.load_index(dest, keyring.fetch_master(home=home))
     except SystemExit:
         return set()
-    return set(index.get("sessions", {}))
+    return set(index.sessions)
 
 
 def wait_for(condition):

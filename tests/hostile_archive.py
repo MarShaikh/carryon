@@ -42,6 +42,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      keyring, sync)
 from carryon.model import Config  # noqa: E402
@@ -208,7 +209,7 @@ def author_setup(dest_root, machine, items, captured_at=None,
     # invented one: an invented stamp is refused as a replayed tree, which is
     # a real refusal and not the one these suites are about.
     index = archive.load_index(dest, master)
-    entry = (index.get("setups", {}) or {}).get(machine, {}) or {}
+    entry = index.setups.get(machine, {}) or {}
     (base / archive.SETUP_STAMP_NAME).write_bytes(
         archive.stamp_bytes(entry.get("pushed_at", ""), entry.get("stamp", "")))
     archive.put_setup(dest, master, machine, base)
@@ -304,7 +305,7 @@ def reseal_setup(dest_root, machine, home_with_key) -> None:
     master = keyring.fetch_master(home=home_with_key)
     dest = destinations.from_spec(str(dest_root), home_with_key)
     index = archive.load_index(dest, master)
-    entry = (index.get("setups", {}) or {}).get(machine, {}) or {}
+    entry = index.setups.get(machine, {}) or {}
     base = stored_setup(dest_root, machine)
     (base / archive.SETUP_STAMP_NAME).write_bytes(
         archive.stamp_bytes(entry.get("pushed_at", ""),
@@ -367,11 +368,11 @@ def archive_plaintext_containing(dest_root, needle) -> list:
 
     labelled = [(archive.INDEX_KEY, archive.INDEX_LABEL)]
     labelled += [(meta["object"], archive.session_label(uuid))
-                 for uuid, meta in (index.get("sessions") or {}).items()]
+                 for uuid, meta in index.sessions.items()]
     labelled += [(meta["object"], archive.project_label(cwd))
-                 for cwd, meta in (index.get("projects") or {}).items()]
+                 for cwd, meta in index.projects.items()]
     labelled += [(archive.setup_key(m), archive.setup_label(m))
-                 for m in (index.get("setups") or {})]
+                 for m in index.setups]
 
     opened = set()
     for key, label in labelled:
@@ -382,7 +383,7 @@ def archive_plaintext_containing(dest_root, needle) -> list:
         plain = crypto.unseal(blob, master, label)
         note(key, plain)
         if key.endswith(".tar.enc"):
-            for name, data in archive.tar_members(plain, key):
+            for name, data in tars.tar_members(plain, key):
                 note(f"{key}!{name}", data)
 
     for key in dest.list(""):

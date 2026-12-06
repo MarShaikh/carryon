@@ -24,7 +24,7 @@ against a Destination nobody can write to has set up nothing at all.
 
 from __future__ import annotations
 
-from . import archive, prompting
+from . import archive, destinations, prompting
 from .destinations import SPEC_FORMS, providers, rclone_setup
 
 
@@ -205,7 +205,7 @@ def _confirm_reachable(dest, tail: str = _FRESH_TAIL) -> None:
     dialogue created is not nothing, it survives in rclone's config and a
     re-run will offer it; on a recovery, that nothing was stored.
     """
-    if dest.skips_probe() is not None:
+    if destinations.probe_skipped(dest) is not None:
         return
     why = archive.reachable(dest)
     if why is None:
@@ -226,7 +226,7 @@ def report(dest) -> None:
     read as "this is safe" is the one thing this must not print. docs/trust.md
     says that once (ADR-0011's 2026-10-19 amendment).
     """
-    skipped = dest.skips_probe()
+    skipped = destinations.probe_skipped(dest)
     if skipped is not None:
         print(f"Destination not probed: {skipped}.")
     else:

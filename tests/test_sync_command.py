@@ -120,7 +120,7 @@ def stored_session_members(dest, master, uuid) -> dict:
     """{member name: bytes} of the Archive's copy of one Session tree."""
     index = archive.load_index(dest, master)
     tar_bytes = archive.get_session(dest, master, uuid,
-                                    index["sessions"][uuid]["object"])
+                                    index.sessions[uuid]["object"])
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
         return {m.name: tar.extractfile(m).read()
                 for m in tar.getmembers() if m.isfile()}
@@ -209,7 +209,7 @@ def test_sync_pulls_first_then_pushes_in_one_pass(partner, tmp_path, capsys):
     master = keyring.fetch_master(home=partner)
     dest = DirectoryDestination(tmp_path / "archive")
     index = archive.load_index(dest, master)
-    assert UUID_D in index["sessions"], \
+    assert UUID_D in index.sessions, \
         "the local-only Session never reached the Archive"
     stored = stored_session_members(dest, master, UUID_A)
     assert "{}/{}".format(UUID_A, LOCAL_ONLY) in stored, \
@@ -415,7 +415,7 @@ def test_sync_runs_the_push_half_past_a_landed_divergence_and_exits_non_zero(
     master = keyring.fetch_master(home=home_b)
     index = archive.load_index(DirectoryDestination(tmp_path / "archive"),
                                master)
-    assert UUID_D in index["sessions"], \
+    assert UUID_D in index.sessions, \
         "a divergence in the pull half blocked the push half (ADR-0012 " \
         "says sync continues past a non-zero return)"
 
@@ -540,7 +540,7 @@ def test_sync_publishes_past_a_pull_that_finished_short(partner, tmp_path,
     assert "Pushing to " in out, \
         "the push half never ran past the finished-short pull"
     index = archive.load_index(dest, keyring.fetch_master(home=partner))
-    assert UUID_D in index["sessions"], \
+    assert UUID_D in index.sessions, \
         "this machine's own Session was never published"
 
 
@@ -555,7 +555,7 @@ def test_a_setup_only_pull_ignores_history_catalogue_damage(pushed, tmp_path,
     from tests.test_index_replay import open_index, seal_index
     dest_root = tmp_path / "archive"
     index = open_index(home_a, dest_root)
-    index["sessions"]["bad-entry-no-machine-can-read"] = 42
+    index.sessions["bad-entry-no-machine-can-read"] = 42
     seal_index(home_a, dest_root, index)
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)

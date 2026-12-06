@@ -33,7 +33,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import config, destinations, sync  # noqa: E402
+from carryon import archive, config, destinations, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
     SETUP_CATEGORIES, ListsOneExtraKey, archive_plaintext_containing,
@@ -228,7 +228,7 @@ def test_a_planted_directory_alone_can_kill_no_pull(tmp_path, paired, capsys):
 
 def test_a_machine_name_with_a_nul_is_skipped_not_fatal(paired, capsys,
                                                         monkeypatch):
-    """require_key is asked whether a name can go back into a key, and it is
+    """parse_key is asked whether a name can go back into a key, and it is
     not the rule the very next line enforces: it accepts a NUL, and the NUL
     reaches os.lstat as ValueError."""
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
@@ -244,7 +244,7 @@ def test_a_machine_name_with_a_nul_is_skipped_not_fatal(paired, capsys,
 
 def test_a_machine_name_too_long_to_be_a_directory_is_skipped_not_fatal(
         paired, capsys, monkeypatch):
-    """The same shape one errno over: require_key accepts any length, and the
+    """The same shape one errno over: parse_key accepts any length, and the
     next line's read reaches a syscall that will not."""
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
     evil = "carryon/setups/" + "z" * 400 + "/MANIFEST.json"
@@ -413,7 +413,7 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
     setups = paired.dest_root / "carryon" / "setups"
     os.rename(setups / "machine-a.tar.enc", setups / "MACHINE-A.tar.enc")
     dest = destinations.from_spec(paired.dest_spec, paired.home_b)
-    index = {"setups": {"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}}}
+    index = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
 
     catalogue, _refused = sync._setup_catalogue(dest, index)
 
@@ -422,7 +422,7 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
         "the fold vouched for the name without recording whose entry it used"
 
 
-VOUCHING_INDEX = {"setups": {"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}}}
+VOUCHING_INDEX = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
 
 
 def test_an_exactly_named_setup_still_beats_a_case_variant_of_it():

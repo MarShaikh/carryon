@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import tars  # noqa: E402
 from carryon import archive, history, rekey  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.model import Adapter, Chats  # noqa: E402
@@ -358,14 +359,14 @@ def test_tree_hash_matches_the_archive_definition(tmp_path):
     session = session_by_uuid(found, UUID_A)
 
     # A clean root holding exactly the Session's files must hash identically
-    # under archive.tree_hash - same pairs, same encoding.
+    # under tars.tree_hash - same pairs, same encoding.
     clean = tmp_path / "clean"
     src = home / session.project_dir
     for rel in session.files:
         target = clean / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((src / rel).read_bytes())
-    assert history.tree_hash(session, home) == archive.tree_hash(clean)
+    assert history.tree_hash(session, home) == tars.tree_hash(clean)
 
 
 def test_tree_hash_changes_when_any_member_changes(tmp_path):
