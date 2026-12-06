@@ -16,3 +16,9 @@ RESTORE.md
 # uv
 .venv/
 uv.lock
+
+# coverage
+.coverage
+.coverage.*
+coverage.xml
+diff-cover.md
