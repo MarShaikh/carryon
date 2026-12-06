@@ -264,8 +264,14 @@ def destination(kind, tmp) -> tuple:
         return str(origin), {}
     if not shutil.which("rclone"):
         pytest.skip("rclone is not installed")
-    # a remote of rclone's own `local` type, declared in the environment
-    return f"rclone:e2e:{tmp / 'archive'}", {"RCLONE_CONFIG_E2E_TYPE": "local"}
+    # A remote declared in the environment, shaped like an object store: an
+    # alias rooted in a local folder, whose first path component is a bucket
+    # that already exists. carryon refuses to create a bucket it was not asked
+    # to, so the test makes it the way a person would (`rclone mkdir`).
+    store = tmp / "store"
+    (store / "bucket").mkdir(parents=True)
+    return "rclone:e2e:bucket/carryon", {"RCLONE_CONFIG_E2E_TYPE": "alias",
+                                         "RCLONE_CONFIG_E2E_REMOTE": str(store)}
 
 
 def paired(machines, tmp, kind="dir"):
