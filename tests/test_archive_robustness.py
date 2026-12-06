@@ -61,6 +61,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
                      history, keyring, rekey, status, sync)
@@ -692,12 +693,12 @@ def test_the_high_water_marks_own_read_never_stats_first(tmp_path, capsys):
     that passes on one of them is no evidence about the other.
     """
     (tmp_path / ".carryon").mkdir()
-    path = sync._state_path(tmp_path)
+    path = state.path(tmp_path)
     other = path.parent / "state-loop.json"
     path.symlink_to(other)
     other.symlink_to(path)
 
-    assert sync._seen_revision(tmp_path, "dir:whatever") == 0
+    assert state.load(tmp_path, "dir:whatever").revision == 0
     assert "state.json" in capsys.readouterr().out, \
         "an unreadable high-water mark weakened a check without a word"
 

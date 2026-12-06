@@ -35,6 +35,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from tests.hostile_archive import record_revision  # noqa: E402
+from carryon import state  # noqa: E402
 from carryon import config, destinations, rekey, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
@@ -811,9 +813,9 @@ def test_the_high_water_mark_is_per_destination(tmp_path):
     moment a home is pointed at a second Destination."""
     home = tmp_path / "home_k"
     home.mkdir()
-    sync._record_revision(home, "dir:/a", 12)
-    assert sync._seen_revision(home, "dir:/a") == 12
-    assert sync._seen_revision(home, "dir:/b") == 0
+    record_revision(home, "dir:/a", 12)
+    assert state.load(home, "dir:/a").revision == 12
+    assert state.load(home, "dir:/b").revision == 0
 
 
 # --- a label binds which object, not which version ---------------------------

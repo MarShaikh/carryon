@@ -60,6 +60,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import archive, cli, config, crypto, keyring, rekey, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
@@ -2074,18 +2075,18 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
     back under a mark that IS readable, and the Setup half has to refuse.
     """
     home_b = joined.home_b
-    state = home_b / ".carryon" / "state.json"
+    state_file = home_b / ".carryon" / "state.json"
     # 2: U3 lands divergent - ADR-0012's exit code.
     assert sync.pull(ns(apply=True), home_b) == 2
     capsys.readouterr()
-    assert sync._seen_revision(home_b, joined.dest_spec) > 0, \
+    assert state.load(home_b, joined.dest_spec).revision > 0, \
         "an honest pull recorded no high-water mark at all"
 
     # A mark this machine can read, saying it has already seen further than
     # the Archive now serves. Written rather than manufactured at the
     # Destination, because what is being checked is the READ of this file:
     # the Archive is untouched and the refusal has to come from here.
-    state.write_text(json.dumps(
+    state_file.write_text(json.dumps(
         {"destinations": {joined.dest_spec: {"index_revision": 99}}}))
     assert sync.pull(ns(apply=True), home_b) == 2, \
         "a readable mark ahead of the Archive did not refuse the Setup"
@@ -2097,7 +2098,7 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
     # ... and with the same claim in a file this machine cannot read, the very
     # same Archive restores. That is the cost of the rule stated as a test
     # rather than as a sentence: one rollback less noticed, nothing else.
-    _damage_binary(state)
+    _damage_binary(state_file)
     with time_limit(JOURNEY_LIMIT):
         # Still 2, and still not the mark's doing: U3 is still divergent
         # (ADR-0012); what this arm pins is the two report lines below.

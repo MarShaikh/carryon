@@ -24,6 +24,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from tests.hostile_archive import record_revision  # noqa: E402
+from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import archive, cli, config, crypto, destinations  # noqa: E402
 from carryon.model import Config  # noqa: E402
@@ -89,7 +91,7 @@ def snapshot(home):
     def bytes_of(path):
         return path.read_bytes() if path.exists() else None
     return (bytes_of(fs.config_path(home)),
-            bytes_of(sync._state_path(home)),
+            bytes_of(state.path(home)),
             bytes_of(keyring._fallback_path(home)))
 
 
@@ -163,7 +165,7 @@ def test_the_right_key_opens_the_archive_and_is_kept(
     assert keyring.fetch_master(home=home) == master
     cfg = config.load(home)
     assert cfg.destination == spec and cfg.machine == "machine-b"
-    assert sync._seen_revision(home, spec) == 3, \
+    assert state.load(home, spec).revision == 3, \
         "the revision of the Index that proved the key is this machine's mark"
     assert "recovered" in out and "machine-b" in out
     assert not RECOVERY_KEY.search(out), \
@@ -405,7 +407,7 @@ def test_a_removed_index_this_machine_had_seen_is_refused(
     spec = str(tmp_path / "emptied")
     (tmp_path / "emptied").mkdir()
     kept_config(home, spec)
-    sync._record_revision(home, spec, 4)
+    record_revision(home, spec, 4)
     before = snapshot(home)
     key, _ = crypto.new_recovery_key()
     a_terminal(monkeypatch, key)
@@ -422,7 +424,7 @@ def test_a_rolled_back_index_warns_and_recovers(tmp_path, monkeypatch,
     key, spec, master = founded_archive(tmp_path, capsys, revision=2)
     home = bare_home(tmp_path)
     kept_config(home, spec)
-    sync._record_revision(home, spec, 7)
+    record_revision(home, spec, 7)
     a_terminal(monkeypatch, key)
 
     assert sync.init(ns(recover=True), home) == 0
@@ -430,7 +432,7 @@ def test_a_rolled_back_index_warns_and_recovers(tmp_path, monkeypatch,
 
     assert "warning:" in out and "rolled back" in out
     assert keyring.fetch_master(home=home) == master
-    assert sync._seen_revision(home, spec) == 7, "a mark is never lowered"
+    assert state.load(home, spec).revision == 7, "a mark is never lowered"
 
 
 # --- R19, R20: only a machine that holds no key ------------------------------
@@ -600,7 +602,7 @@ def test_a_removed_index_refusal_does_not_say_push(tmp_path, monkeypatch,
     spec = str(tmp_path / "emptied")
     (tmp_path / "emptied").mkdir()
     kept_config(home, spec)
-    sync._record_revision(home, spec, 4)
+    record_revision(home, spec, 4)
     key, _ = crypto.new_recovery_key()
     a_terminal(monkeypatch, key)
 
@@ -654,8 +656,8 @@ def test_recover_says_once_per_command_that_state_is_unreadable(
     key, spec, _ = founded_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     kept_config(home, spec)
-    sync._state_path(home).mkdir(parents=True)  # a directory: unreadable
-    sync._load_state(home)  # an earlier command in this process said so
+    state.path(home).mkdir(parents=True)  # a directory: unreadable
+    state.load(home, spec)  # an earlier command in this process said so
     capsys.readouterr()
     a_terminal(monkeypatch, key)
 

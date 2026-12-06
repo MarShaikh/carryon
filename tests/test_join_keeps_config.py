@@ -26,6 +26,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from tests.hostile_archive import record_revision  # noqa: E402
+from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import cli, config, destinations, keyring, prompting  # noqa: E402
 from carryon.model import Config  # noqa: E402
@@ -89,7 +91,7 @@ def snapshot(home):
     def bytes_of(path):
         return path.read_bytes() if path.exists() else None
     return (bytes_of(fs.config_path(home)),
-            bytes_of(sync._state_path(home)),
+            bytes_of(state.path(home)),
             bytes_of(keyring._fallback_path(home)))
 
 
@@ -166,8 +168,8 @@ def test_the_high_water_mark_is_recorded_under_the_configs_spelling(
     kept_config(home, "~/archive")
 
     assert sync.init(ns(join=code, dest=spec), home) == 0
-    assert sync._seen_revision(home, "~/archive") >= 1
-    assert sync._seen_revision(home, spec) == 0
+    assert state.load(home, "~/archive").revision >= 1
+    assert state.load(home, spec).revision == 0
 
 
 def test_without_a_terminal_or_dest_a_kept_config_is_enough(
@@ -279,7 +281,7 @@ def test_a_config_with_no_destination_is_built_on(
     assert after.excludes == (".cursor/*",)
     assert after.machine == "chosen-name"
     assert "paired as 'chosen-name'" in out
-    assert sync._seen_revision(home, spec) >= 1
+    assert state.load(home, spec).revision >= 1
 
 
 def test_a_config_with_no_destination_takes_a_given_machine(
@@ -426,7 +428,7 @@ def test_a_mark_ahead_of_the_pairing_revision_is_warned_about(
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     kept_config(home, spec)
-    sync._record_revision(home, spec, 50)
+    record_revision(home, spec, 50)
 
     assert sync.init(ns(join=code), home) == 0
     out = capsys.readouterr().out

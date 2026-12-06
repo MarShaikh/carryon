@@ -29,6 +29,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon import state  # noqa: E402
 from carryon import cli, sync  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     build_home_a, file_keyring, ns)
@@ -50,7 +51,7 @@ def configured(tmp_path, monkeypatch):
     home = build_home_a(tmp_path)
     sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: home))
-    sync._state_path(home).write_bytes(NOT_UTF8)
+    state.path(home).write_bytes(NOT_UTF8)
     return home
 
 
@@ -77,31 +78,3 @@ def test_an_unreadable_mark_is_reported_once_per_command_and_once_again(
         "a second pull in the same interpreter did not say exactly once that "
         "its high-water mark would not read - the de-duplication set outlives "
         "a command and something has to clear it:\n" + second)
-
-
-def test_the_set_that_de_duplicates_the_warning_is_cleared_by_its_owner(
-        configured, capsys):
-    """The mechanism under the test above, asserted directly.
-
-    The two functions and the set they share are one unit: whoever holds the
-    set holds the clearing of it. Reached by bare name through sync, which is
-    what every other test in this suite does and what the re-export band
-    exists to keep true.
-    """
-    capsys.readouterr()
-
-    sync._no_state(sync._state_path(configured), "for the sake of argument")
-    assert sync._STATE_REPORTED, "nothing recorded the path it just reported"
-    assert capsys.readouterr().out.count(WARNING) == 1
-
-    sync._no_state(sync._state_path(configured), "for the sake of argument")
-    assert capsys.readouterr().out.count(WARNING) == 0, \
-        "the same file was reported twice inside one command"
-
-    sync._begin_command()
-    assert not sync._STATE_REPORTED, \
-        "_begin_command left the previous command's paths in the set"
-
-    sync._no_state(sync._state_path(configured), "for the sake of argument")
-    assert capsys.readouterr().out.count(WARNING) == 1, \
-        "the warning stayed suppressed into the next command"

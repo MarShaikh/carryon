@@ -161,4 +161,6 @@ def test_a_mark_that_cannot_be_written_is_a_warning_not_a_raise(
     finally:
         (home / ".carryon").chmod(0o700)
         state_path.chmod(0o600)
-    assert "could not record the Setup mark" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "could not record what this machine has seen" in out
+    assert "whether this Setup is current" in out

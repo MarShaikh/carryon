@@ -21,9 +21,8 @@ import dataclasses
 import pathlib
 import re
 
-from . import archive, bases, history, hooks, resolve, setup_mark
+from . import archive, history, hooks, resolve, setup_mark, state
 from .text import printable
-from .highwater import _begin_command, _index_removed_note, _rollback_note
 from .session import (_canonical_members, _digests_hash, _index_veto,
                       _members_hash, _no_history_here)
 from .setup_out import _canon_home
@@ -66,8 +65,8 @@ def survey(home) -> Survey:
 
     # The notes push and pull print, and nothing more: a status refuses
     # nothing, and the High-water mark stays where it was.
-    note = (_index_removed_note(home, spec, index)
-            or _rollback_note(home, spec, index))
+    seen = state.load(home, spec)
+    note = state.removal_note(seen, index) or state.rollback_note(seen, index)
     refused = index.refused
     # Per catalogue, as push keeps them: a cwd and a UUID are different
     # namespaces, and a refusal in one must not hide a key in the other.
@@ -82,17 +81,16 @@ def survey(home) -> Survey:
     # closed by `sync` (ADR-0015).
     items = (_sessions(index, found, effective, home, unreadable["sessions"],
                        set(filed_sessions))
-             + _projects(index, found, effective, home, spec,
+             + _projects(index, found, effective, home, seen.bases,
                          unreadable["projects"],
                          {_canon_home(r.cwd, home) for r, _m, _p in memory}))
-    setup_lines, setup_from = _setup(dest, index, home, effective, spec)
+    setup_lines, setup_from = _setup(dest, index, home, effective, seen.setup_mark)
     return Survey(dest, note, tuple(refused), items, filed_memory,
                   filed_sessions, setup_lines, setup_from)
 
 
 def run(args, home) -> int:
     home = pathlib.Path(home)
-    _begin_command()
     verbose = bool(getattr(args, "verbose", False))
     found = survey(home)
     dest, items = found.dest, found.items
@@ -210,10 +208,9 @@ def _session_direction(copies, entry, home):
     return PULL if _index_veto(entry, canon) is not None else PUSH
 
 
-def _projects(index, found, effective, home, spec, unreadable,
+def _projects(index, found, effective, home, known, unreadable,
               filed) -> list:
     entries = index.projects
-    known = bases.load(home, spec)
     local = {_canon_home(r.cwd, home): r for r in found.residues if r.cwd}
     items = []
     for cwd, residue in sorted(local.items()):
@@ -286,10 +283,9 @@ def _filed(index, found, home) -> tuple:
 # --- the Setup ---------------------------------------------------------------
 
 
-def _setup(dest, index, home, effective, spec) -> tuple:
+def _setup(dest, index, home, effective, mark) -> tuple:
     """(lines, the machine whose newer Setup a pull would bring, or None)."""
     here = setup_mark.digest_here(home, effective)
-    mark = setup_mark.load(home, spec)
     lines, newer_from = [], None
     if here is None:
         # A pull does not capture this machine, so a refusal here does not
@@ -300,10 +296,10 @@ def _setup(dest, index, home, effective, spec) -> tuple:
         return ["Setup: not known here until a full push or pull"], None
     if mark is None:
         return lines, None
-    changed_here = here is not None and here != mark["digest"]
+    changed_here = here is not None and here != mark.digest
     setups, _unusable = _setup_catalogue(dest, index)
     source, _ignored = _choose_setup_source(setups)
-    if source is not None and setups[source].get("index_stamp") != mark["stamp"]:
+    if source is not None and setups[source].get("index_stamp") != mark.stamp:
         line = (f"Setup: {printable(source)} pushed changes "
                 f"({_when(setups[source].get('pushed_at'))}) - run "
                 "`carryon pull --apply` to bring them here")

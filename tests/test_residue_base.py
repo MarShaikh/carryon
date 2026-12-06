@@ -31,7 +31,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, keyring, rekey, resolve, sync  # noqa: E402
+from carryon import archive, config, keyring, rekey, resolve, state, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -176,7 +176,7 @@ def test_a_dry_run_records_no_base(tmp_path):
 
 
 def test_raising_the_high_water_mark_keeps_the_bases(pair):
-    """_record_revision rewrites its Destination's entry whole, so Bases
+    """Raising the mark rewrites its Destination's entry, so Bases
     stored inside it would be wiped by every revision bump."""
     (memory(pair.home_a) / "extra.md").write_text("new note\n")
     assert sync.push(ns(apply=True), pair.home_a) == 0
@@ -214,8 +214,8 @@ def test_a_state_file_that_will_not_read_means_no_bases_and_one_warning(
     out = capsys.readouterr().out
     assert SKIP in out, "an edit with no readable Base was pushed anyway"
     assert stored_memory(pair)["memory/notes.md"] == NOTES
-    assert out.count("so for this run an edited memory file only travels if "
-                     "it adds to the end of the other copy.") == 1, \
+    assert out.count("an edited memory file only travels if it adds to the "
+                     "end of the other copy") == 1, \
         "the lost Bases were not said exactly once"
 
 
@@ -529,3 +529,28 @@ def test_two_spellings_of_one_file_resolve_it_once(diverged, monkeypatch):
     assert resolve.run(ns(paths=["notes.md", str(local)], apply=True),
                        diverged.home_b) == 0
     assert not filed_copy(diverged.home_b).exists()
+
+
+def test_resolving_two_files_in_one_run_records_both_bases(pair, capsys):
+    """Review finding: the second save of one State compared against what the
+    first had just written, saw no change, wrote nothing - and resolve then
+    deleted the filed copy whose Base it had not recorded."""
+    for name, a_text, b_text in (("notes.md", "alpha\nFROM A\n", "alpha\nFROM B\n"),
+                                 ("todo.md", "- [ ] from a\n", "- [ ] from b\n")):
+        (memory(pair.home_a) / name).write_text(a_text)
+        (memory(pair.home_b) / name).write_text(b_text)
+    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert sync.pull(ns(apply=True), pair.home_b) == 2
+    filed = state.load(pair.home_b, pair.dest_spec).filed
+    (cwd, members), = filed.items()
+    assert sorted(members) == ["memory/notes.md", "memory/todo.md"]
+    locals_ = [memory(pair.home_b) / "notes.md", memory(pair.home_b) / "todo.md"]
+
+    assert resolve.run(ns(paths=[str(p) for p in locals_], apply=True),
+                       pair.home_b) == 0
+
+    after = state.load(pair.home_b, pair.dest_spec)
+    assert {m: after.bases[cwd][m] for m in members} == members, \
+        "a resolved file's Base was not recorded"
+    assert cwd not in after.filed, "the resolved files are still recorded as filed"
+    assert not filed_copy(pair.home_b, "memory/todo.md").exists()
