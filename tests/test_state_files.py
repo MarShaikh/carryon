@@ -517,10 +517,12 @@ def test_a_state_file_that_will_not_read_is_never_written_over(configured,
     path = state.path(configured)
     path.write_bytes(b"\xff\xfe not json")
 
-    assert run_command("push", tmp_path) == 0
+    assert cli.main(["push", "--apply"]) == 0
 
+    out = capsys.readouterr().out
+    assert "pushed" in out, "the push did not run far enough to raise the mark"
+    assert "carryon will not write over it" in out
     assert path.read_bytes() == b"\xff\xfe not json"
-    assert "carryon will not write over it" in capsys.readouterr().out
 
 
 def test_saving_one_spec_keeps_every_other_spec_and_unknown_key(tmp_path):
@@ -552,3 +554,73 @@ def test_the_mark_never_goes_down(tmp_path):
     seen.see(9)
     seen.see(4)
     assert seen.revision == 9
+
+
+def _planted(tmp_path, content: dict) -> pathlib.Path:
+    path = state.path(tmp_path)
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(content))
+    return path
+
+
+def test_a_command_that_changed_nothing_does_not_touch_the_file(tmp_path):
+    """Unknown keys inside a spec's row, a table of the wrong shape and an
+    empty legacy table all survive a command that only read them."""
+    path = _planted(tmp_path, {
+        "destinations": {"dir:/a": {"index_revision": 4, "later": "kept"}},
+        "setup_marks": {},
+        "bases": ["not", "an", "object"]})
+    before = path.read_bytes()
+
+    with state.held(tmp_path, "dir:/a") as seen:
+        seen.see(3)  # below what is recorded: no change
+
+    assert path.read_bytes() == before
+
+
+def test_a_mark_spelled_as_a_bool_or_float_is_still_raised(tmp_path):
+    """`true == 1` and `1.0 == 1`: a dict comparison once read the raised mark
+    as no change and dropped it."""
+    for odd in (True, 1.0):
+        path = _planted(tmp_path, {"destinations": {"dir:/a": {"index_revision": odd}}})
+        seen = state.load(tmp_path, "dir:/a")
+        assert seen.revision == 0
+        seen.see(1)
+        assert state.save(seen)
+        stored = json.loads(path.read_text())["destinations"]["dir:/a"]["index_revision"]
+        assert type(stored) is int and stored == 1, f"the mark is still {stored!r}"
+
+
+def test_a_save_merges_onto_what_another_command_wrote_meanwhile(tmp_path):
+    path = _planted(tmp_path, {"destinations": {"dir:/a": {"index_revision": 2}}})
+    seen = state.load(tmp_path, "dir:/a")
+    _planted(tmp_path, {"destinations": {"dir:/a": {"index_revision": 9},
+                                         "dir:/b": {"index_revision": 1}},
+                        "bases": {"dir:/a": {"~/other": {"m": "1" * 64}}}})
+    seen.see(5)
+    seen.bases["~/mine"] = {"m": "2" * 64}
+
+    assert state.save(seen)
+
+    written = json.loads(path.read_text())
+    assert written["destinations"] == {"dir:/a": {"index_revision": 9},
+                                       "dir:/b": {"index_revision": 1}}, \
+        "a mark another command raised meanwhile was lowered or dropped"
+    assert written["bases"]["dir:/a"] == {"~/other": {"m": "1" * 64},
+                                          "~/mine": {"m": "2" * 64}}
+
+
+def test_a_table_of_the_wrong_shape_is_not_replaced_and_is_said_once(tmp_path,
+                                                                      capsys):
+    path = _planted(tmp_path, {"destinations": ["not an object"]})
+    before = path.read_bytes()
+    seen = state.load(tmp_path, "dir:/a")
+    seen.see(5)
+
+    assert not state.save(seen)
+    assert not state.save(seen)
+
+    assert path.read_bytes() == before
+    out = capsys.readouterr().out
+    assert out.count("could not record what this machine has seen") == 1
+    assert "'destinations' entry is not a JSON object" in out

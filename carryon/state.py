@@ -22,13 +22,25 @@ from carryon import archive, fs
 from carryon.model import is_object
 
 Digests = dict[str, dict[str, str]]  # cwd -> member -> sha256 of its canonical bytes
-_TABLES = ("destinations", "setup_marks", "bases", "filed_bases")
 
 
 @dataclass(frozen=True)
 class SetupMark:
     stamp: str   # the stamp of the Setup push or pull this machine last matched
     digest: str  # this machine's Setup then; "" when it is not known to match
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """The typed fields as the file last held them: what `save` compares against."""
+    revision: int
+    setup_mark: SetupMark | None
+    bases: Digests
+    filed: Digests
+
+
+def _copied(digests: Digests) -> Digests:
+    return {cwd: dict(members) for cwd, members in digests.items()}
 
 
 @dataclass
@@ -40,7 +52,16 @@ class State:
     bases: Digests = field(default_factory=dict[str, dict[str, str]])
     filed: Digests = field(default_factory=dict[str, dict[str, str]])
     unusable: str | None = None  # why the file would not read; it is then never written
-    raw: dict[str, object] = field(default_factory=dict[str, object])
+    failed: bool = False         # a write failed and said so; it is not said again
+    seen: _Seen = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.settle()
+
+    def settle(self) -> None:
+        """Take the fields as what the file holds."""
+        self.seen = _Seen(self.revision, self.setup_mark, _copied(self.bases),
+                          _copied(self.filed))
 
     def see(self, revision: int) -> None:
         """Raise the High-water mark; it never goes down."""
@@ -85,52 +106,116 @@ def load(home: str | Path, spec: str) -> State:
                     if isinstance(stamp, str) and isinstance(digest, str) else None),
         bases=_digests(_entry(raw, "bases", spec)),
         filed=_digests(_entry(raw, "filed_bases", spec)),
-        raw=raw)
+    )
 
 
-def _dumped(state: State) -> dict[str, object]:
-    out = dict(state.raw)
-    mine: dict[str, object] = {
-        "destinations": {"index_revision": state.revision} if state.revision else None,
-        "setup_marks": (None if state.setup_mark is None else
-                        {"stamp": state.setup_mark.stamp, "digest": state.setup_mark.digest}),
-        "bases": state.bases or None,
-        "filed_bases": state.filed or None,
-    }
-    for table in _TABLES:
-        rows = out.get(table)
-        rows = dict(rows) if is_object(rows) else {}
-        value = mine[table]
-        if value is None:
-            _ = rows.pop(state.spec, None)
+def _spec_entry(out: dict[str, object], table: str, spec: str) -> dict[str, object] | None:
+    """This spec's row in `table`, made if missing; None when what stands there is not one."""
+    rows = out.setdefault(table, {})
+    if not is_object(rows):
+        return None
+    entry = rows.setdefault(spec, {})
+    return entry if is_object(entry) else None
+
+
+def _put_revision(out: dict[str, object], state: State) -> bool:
+    entry = _spec_entry(out, "destinations", state.spec)
+    if entry is not None:  # another command may have seen further since: keep the higher one
+        entry["index_revision"] = max(_revision(entry.get("index_revision")), state.revision)
+    return entry is not None
+
+
+def _put_mark(out: dict[str, object], state: State) -> bool:
+    mark = state.setup_mark
+    if mark is None:
+        marks = out.get("setup_marks")
+        if is_object(marks):
+            _ = marks.pop(state.spec, None)
+        return True
+    entry = _spec_entry(out, "setup_marks", state.spec)
+    if entry is not None:
+        entry.update(stamp=mark.stamp, digest=mark.digest)
+    return entry is not None
+
+
+def _put_digests(out: dict[str, object], table: str, spec: str, now: Digests,
+                 then: Digests) -> bool:
+    """Only the cwds that changed, so a cwd another command recorded meanwhile stays."""
+    entry = _spec_entry(out, table, spec)
+    if entry is None:
+        return False
+    for cwd in now.keys() | then.keys():
+        if now.get(cwd) == then.get(cwd):
+            continue
+        if cwd in now:
+            entry[cwd] = dict(now[cwd])
         else:
-            rows[state.spec] = value
-        if rows:
-            out[table] = rows
-        else:
-            _ = out.pop(table, None)
-    return out
+            _ = entry.pop(cwd, None)
+    return True
+
+
+def _put_bases(out: dict[str, object], state: State) -> bool:
+    return _put_digests(out, "bases", state.spec, state.bases, state.seen.bases)
+
+
+def _put_filed(out: dict[str, object], state: State) -> bool:
+    return _put_digests(out, "filed_bases", state.spec, state.filed, state.seen.filed)
+
+
+def _merged(out: dict[str, object], state: State) -> str | None:
+    """Put what changed since `state.seen` into `out`, the file as it is now; else the table
+    that is not an object and so cannot take it."""
+    was = state.seen
+    for table, changed, put in (
+            ("destinations", state.revision != was.revision, _put_revision),
+            ("setup_marks", state.setup_mark != was.setup_mark, _put_mark),
+            ("bases", state.bases != was.bases, _put_bases),
+            ("filed_bases", state.filed != was.filed, _put_filed)):
+        if changed and not put(out, state):
+            return table
+    return None
+
+
+def _failed(state: State, why: str) -> bool:
+    if not state.failed:
+        state.failed = True
+        print(f"warning: could not record what this machine has seen at {state.path} ({why}). "
+              "Until it can, carryon can't tell a rolled-back Index, edited memory files travel "
+              "only when they add to the end of the other copy, and `carryon status` can't say "
+              "whether this Setup is current.")
+    return False
+
+
+def _written(state: State) -> str | None:
+    """Merge onto the file as it is now - another command may have written since load - and
+    write it; None, or why not."""
+    fresh = fs.read_state_json(state.path)
+    if isinstance(fresh, fs.Refused):
+        return f"it no longer reads: {fresh.why}"
+    out = fresh or {}
+    broken = _merged(out, state)
+    if broken is not None:
+        return (f"its {broken!r} entry is not a JSON object, and carryon does not replace what "
+                "it cannot read")
+    try:
+        return fs.write_state_bytes(
+            state.path, (json.dumps(out, indent=2, sort_keys=True) + "\n").encode())
+    except OSError as exc:
+        return fs.why_failed(exc)
 
 
 def save(state: State) -> bool:
-    """Write the State if it changed. False, having said why, when it could not be written."""
+    """Write what changed since load. False, having said why once, when it could not be."""
     if state.unusable is not None:
         return False
-    out = _dumped(state)
-    if out == state.raw:
-        return True
-    try:
-        why = fs.write_state_bytes(
-            state.path, (json.dumps(out, indent=2, sort_keys=True) + "\n").encode())
-    except OSError as exc:
-        why = fs.why_failed(exc)
+    was = state.seen
+    if (state.revision, state.setup_mark, state.bases, state.filed) == (
+            was.revision, was.setup_mark, was.bases, was.filed):
+        return True  # nothing changed: the file is not touched
+    why = _written(state)
     if why is not None:
-        print(f"warning: could not record what this machine has seen at {state.path} "
-              f"({why}). Until it can, carryon can't tell a rolled-back Index, "
-              "edited memory files travel only when they add to the end of the other copy, and "
-              "`carryon status` can't say whether this Setup is current.")
-        return False
-    state.raw = out
+        return _failed(state, why)
+    state.settle()
     return True
 
 

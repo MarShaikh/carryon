@@ -1158,8 +1158,9 @@ def test_init_does_not_mint_a_fresh_master_key_over_one_it_cannot_read(
     assert real is not None
 
 
+@pytest.mark.parametrize("target", ["dangling", "live"])
 def test_the_high_water_mark_is_never_written_through_a_link(configured,
-                                                             capsys):
+                                                             capsys, target):
     """The third file in carryon's own state directory, and the third plain
     write. A link at state.json sends the Archive's revision into whatever
     tree the link points into - the same ADR-0007 breach as the config and the
@@ -1175,6 +1176,8 @@ def test_the_high_water_mark_is_never_written_through_a_link(configured,
         path.unlink()
     elsewhere = tmp_dotfiles = configured.parent / "dotfiles" / "state.json"
     tmp_dotfiles.parent.mkdir(parents=True, exist_ok=True)
+    if target == "live":
+        elsewhere.write_text("{}")
     path.symlink_to(elsewhere)
     capsys.readouterr()
 
@@ -1182,6 +1185,7 @@ def test_the_high_water_mark_is_never_written_through_a_link(configured,
         "an unwritable high-water mark stopped a push"
     out = capsys.readouterr().out
 
-    assert not elsewhere.exists(), \
+    assert (elsewhere.read_text() == "{}" if target == "live"
+            else not elsewhere.exists()), \
         "the high-water mark was written through a link into another tree"
     assert "state.json" in out, "the mark went unwritten without a word"

@@ -1681,7 +1681,8 @@ def _pull(args, home, held) -> int:
     if apply:
         st.bases.update(unchanged_bases)
         for cwd, members in pulled_bases.items():
-            st.bases.setdefault(cwd, {}).update(members)
+            if members:
+                st.bases.setdefault(cwd, {}).update(members)
         for cwd, members in filed_bases.items():
             if members:
                 st.filed.setdefault(cwd, {}).update(members)

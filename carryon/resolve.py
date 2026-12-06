@@ -179,6 +179,8 @@ def run(args, home) -> int:
             continue
         seen.bases.setdefault(cwd, {})[rel] = base
         _ = seen.filed.get(cwd, {}).pop(rel, None)
+        if not seen.filed.get(cwd, True):
+            del seen.filed[cwd]
         if not state.save(seen):
             # The Base IS the resolution. Without it the filed copy is the
             # only record of what was merged, so it stays, and the user is
