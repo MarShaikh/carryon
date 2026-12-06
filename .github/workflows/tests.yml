@@ -96,6 +96,10 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - run: python -m pip install --quiet -e ".[dev]"
+      # The real rclone, for test_journeys.py's rclone Destination; everywhere
+      # else the suite uses a stand-in. Linux only: apt is quick, brew is not.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends rclone
       - run: python -m coverage run -m pytest tests/ -q
         env:
           # absolute, so a carryon a test starts in another folder - the hook's

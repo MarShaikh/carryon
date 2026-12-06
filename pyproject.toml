@@ -69,7 +69,7 @@ patch = ["subprocess"]
 disable_warnings = ["no-data-collected"]
 
 [tool.coverage.report]
-fail_under = 90
+fail_under = 92
 precision = 1
 show_missing = true
 skip_covered = true
