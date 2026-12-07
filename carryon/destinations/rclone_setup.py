@@ -28,12 +28,11 @@ it makes a directory. So `make_place` is exactly the "create the bucket"
 step, and its caller asks the user before running it.
 """
 
-from __future__ import annotations
-
 import shutil
 import subprocess
+from collections.abc import Sequence
 
-from ..text import printable
+from carryon.text import printable
 
 
 def _rclone() -> str:
@@ -45,12 +44,11 @@ def _rclone() -> str:
     return rclone
 
 
-def _run(*args) -> subprocess.CompletedProcess:
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
     """rclone on a fixed argv, decoded the way the transport decodes it:
     what rclone prints is the remote's string, never the locale's."""
-    return subprocess.run([_rclone()] + list(args), capture_output=True,
-                          text=True, encoding="utf-8",
-                          errors="surrogateescape")
+    return subprocess.run([_rclone(), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="surrogateescape", check=False)
 
 
 def _tail(stderr: str, lines: int = 3) -> str:
@@ -58,7 +56,7 @@ def _tail(stderr: str, lines: int = 3) -> str:
                      for line in (stderr or "").strip().splitlines()[-lines:])
 
 
-def existing_remotes() -> list:
+def existing_remotes() -> list[str]:
     """The remotes rclone will answer for, without their trailing colons.
 
     From `rclone listremotes` rather than from parsing a config file:
@@ -74,7 +72,7 @@ def existing_remotes() -> list:
             for line in result.stdout.splitlines() if line.strip()]
 
 
-def create_remote(name: str, rclone_type: str, pairs) -> None:
+def create_remote(name: str, rclone_type: str, pairs: Sequence[tuple[str, str]]) -> None:
     """`rclone config create NAME TYPE key=value ...`, or SystemExit.
 
     Refuses a name rclone already has: `config create` over an existing
@@ -112,7 +110,7 @@ def create_remote(name: str, rclone_type: str, pairs) -> None:
             + "\nNothing was set up on this machine.")
 
 
-def make_place(target: str, flags=()):
+def make_place(target: str, flags: Sequence[str] = ()) -> str | None:
     """None if `rclone mkdir target` succeeded, else the sentence why not.
 
     A sentence rather than a raise because the caller has already asked the

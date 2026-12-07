@@ -20,10 +20,9 @@ End of input is a cancelled command, not a traceback: the dialogue runs
 before anything is minted or written, so Ctrl-D costs nothing and says so.
 """
 
-from __future__ import annotations
-
 import getpass
 import sys
+from collections.abc import Callable, Sequence
 
 _CANCELLED = ("cancelled - the input ended mid-question, and nothing was "
               "set up or written")
@@ -48,10 +47,11 @@ def available() -> bool:
     return _is_tty(sys.stdin) and _is_tty(sys.stdout)
 
 
-def _is_tty(stream) -> bool:
+def _is_tty(stream: object) -> bool:
+    isatty = getattr(stream, "isatty", None)
     try:
-        return bool(stream.isatty())
-    except (AttributeError, ValueError):
+        return callable(isatty) and bool(isatty())
+    except ValueError:
         return False
 
 
@@ -63,14 +63,14 @@ def _read_secret(prompt: str) -> str:
     return getpass.getpass(prompt)
 
 
-def _next(reader, prompt: str) -> str:
+def _next(reader: Callable[[str], str], prompt: str) -> str:
     try:
         return reader(prompt)
     except EOFError:
-        raise SystemExit(_CANCELLED)
+        raise SystemExit(_CANCELLED) from None
 
 
-def ask(question: str, default=None) -> str:
+def ask(question: str, default: str | None = None) -> str:
     """One free-text answer, stripped. An empty answer takes the default when
     there is one and re-asks when there is not - a blank is not a name, and
     the door in cli.py says the same of an argument."""
@@ -92,7 +92,7 @@ def ask(question: str, default=None) -> str:
             return default
 
 
-def choose(intro: str, labels) -> int:
+def choose(intro: str, labels: Sequence[str]) -> int:
     """One pick off a numbered list, as the index into `labels`.
 
     Numbered because the labels are paths and provider names - things nobody
@@ -120,7 +120,7 @@ def choose(intro: str, labels) -> int:
             return picked - 1
 
 
-def confirm(question: str, default: bool = False) -> bool:
+def confirm(question: str, *, default: bool = False) -> bool:
     """Yes or no, with the default shown in the prompt's case."""
     hint = "[Y/n]" if default else "[y/N]"
     while True:

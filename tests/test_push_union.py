@@ -497,9 +497,7 @@ def test_equal_length_divergence_is_refused(pushed, tmp_path, capsys):
     home_b = linked(tmp_path, "home_eqlen", ["one", "TWO"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
     _, blob_before, main_before = stored_session(pushed)
-    canon, _, _ = rekey.apply_to_bytes(
-        main_path(home_b).read_bytes(),
-        lambda text: rekey.canonicalise_jsonl(text, home_b))
+    canon = rekey.canonical("t.jsonl", main_path(home_b).read_bytes(), home_b)
     assert len(canon) == len(main_before) and canon != main_before
 
     capsys.readouterr()

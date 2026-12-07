@@ -40,9 +40,7 @@ carried, which is the status quo; nothing needed is ever dropped for want of a
 name on this list.
 """
 
-from __future__ import annotations
-
-import pathlib
+from pathlib import PurePath
 
 DEVELOPMENT_DIRS = frozenset({
     # A test suite and its fixtures. The observed case, and the reason this
@@ -64,7 +62,7 @@ WHAT = "development artifact"
 WHY = "a Setup leaves tests and caches behind"
 
 
-def workshop_prefix(rel: pathlib.PurePath) -> pathlib.PurePath | None:
+def workshop_prefix(rel: PurePath) -> PurePath | None:
     """The top-most Development artifact directory on the way to `rel`, or
     None when nothing on that path is one.
 

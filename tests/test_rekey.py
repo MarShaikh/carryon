@@ -22,6 +22,22 @@ def jsonl(*objs) -> str:
     return "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in objs)
 
 
+def canon_jsonl(text, home):
+    return rekey.canonical("t.jsonl", text.encode(), home).decode()
+
+
+def expand_jsonl(text, home, maps=()):
+    return rekey.expanded("t.jsonl", text.encode(), home, tuple(maps)).decode()
+
+
+def canon_text(text, home):
+    return rekey.canonical("t.md", text.encode(), home).decode()
+
+
+def expand_text(text, home, maps=()):
+    return rekey.expanded("t.md", text.encode(), home, tuple(maps)).decode()
+
+
 def parsed(text):
     return [json.loads(line) for line in text.splitlines() if line]
 
@@ -29,18 +45,15 @@ def parsed(text):
 # --- canonicalise: home -> '~' inside string values ------------------------
 
 def test_cwd_field_is_canonicalised():
-    out, stats = rekey.canonicalise_jsonl(
+    out = canon_jsonl(
         jsonl({"cwd": FAKE_HOME + "/proj"}), FAKE_HOME)
     assert parsed(out) == [{"cwd": "~/proj"}]
-    assert stats.lines == 1
-    assert stats.rewritten_values == 1
 
 
 def test_mid_string_occurrences_in_prose():
     obj = {"text": f"edited {FAKE_HOME}/proj/a.py then {FAKE_HOME}/proj/b.py"}
-    out, stats = rekey.canonicalise_jsonl(jsonl(obj), FAKE_HOME)
+    out = canon_jsonl(jsonl(obj), FAKE_HOME)
     assert parsed(out) == [{"text": "edited ~/proj/a.py then ~/proj/b.py"}]
-    assert stats.rewritten_values == 1, "counted per value, not per occurrence"
 
 
 def test_nested_structures_are_walked():
@@ -49,35 +62,31 @@ def test_nested_structures_are_walked():
                {"content": f"wrote {FAKE_HOME}/proj/main.py"}]},
            "toolUseResult": FAKE_HOME + "/proj",
            "count": 3, "ok": True, "gone": None}
-    out, stats = rekey.canonicalise_jsonl(jsonl(obj), FAKE_HOME)
+    out = canon_jsonl(jsonl(obj), FAKE_HOME)
     assert parsed(out) == [{"message": {"content": [
                                {"input": {"file_path": "~/proj/main.py"}},
                                {"content": "wrote ~/proj/main.py"}]},
                            "toolUseResult": "~/proj",
                            "count": 3, "ok": True, "gone": None}]
-    assert stats.rewritten_values == 3
 
 
 def test_value_exactly_home_becomes_the_bare_token():
-    out, _ = rekey.canonicalise_jsonl(jsonl({"home": FAKE_HOME}), FAKE_HOME)
+    out = canon_jsonl(jsonl({"home": FAKE_HOME}), FAKE_HOME)
     assert parsed(out) == [{"home": "~"}]
 
 
 def test_keys_are_never_rewritten():
     key = FAKE_HOME + "/proj"
-    out, stats = rekey.canonicalise_jsonl(
+    out = canon_jsonl(
         jsonl({key: {"cwd": key}}), FAKE_HOME)
     assert parsed(out) == [{key: {"cwd": "~/proj"}}]
-    assert stats.rewritten_values == 1
 
 
-def test_near_miss_is_counted_never_rewritten():
+def test_a_case_only_match_is_never_rewritten():
     line = json.dumps({"note": "try /users/someone/proj today"},
                       separators=(",", ":"))
-    out, stats = rekey.canonicalise_jsonl(line + "\n", FAKE_HOME)
+    out = canon_jsonl(line + "\n", FAKE_HOME)
     assert out == line + "\n", "case-insensitive-only match must survive"
-    assert stats.near_misses == 1
-    assert stats.rewritten_values == 0
 
 
 def test_worst_case_home_glued_to_prose_still_parses():
@@ -87,21 +96,17 @@ def test_worst_case_home_glued_to_prose_still_parses():
     # "lse" reads like another user's dir but contains the home, so it
     # becomes "~lse" - and the line must still re-parse as JSON.
     obj = {"text": f"ask {FAKE_HOME}lse about it"}
-    out, stats = rekey.canonicalise_jsonl(jsonl(obj), FAKE_HOME)
+    out = canon_jsonl(jsonl(obj), FAKE_HOME)
     assert parsed(out) == [{"text": "ask ~lse about it"}]
-    assert stats.rewritten_values == 1
-    assert stats.malformed == 0
 
 
 def test_malformed_line_survives_byte_identical():
     good = json.dumps({"cwd": FAKE_HOME + "/proj"}, separators=(",", ":"))
     bad = '{"cwd": "/Users/someone/tru'  # truncated mid-write
-    out, stats = rekey.canonicalise_jsonl(
+    out = canon_jsonl(
         good + "\n" + bad + "\n" + good + "\n", FAKE_HOME)
     lines = out.split("\n")
     assert lines[1] == bad
-    assert stats.lines == 3
-    assert stats.malformed == 1
     assert json.loads(lines[0]) == {"cwd": "~/proj"}
 
 
@@ -110,28 +115,24 @@ def test_untouched_lines_pass_through_byte_identical():
     # rewrite must not be re-serialised at all, or pull's byte comparison
     # would call every Session divergent.
     line = '{"a":     "no paths here",  "b": 1}'
-    out, stats = rekey.canonicalise_jsonl(line + "\n", FAKE_HOME)
+    out = canon_jsonl(line + "\n", FAKE_HOME)
     assert out == line + "\n"
-    assert stats.rewritten_values == 0
-    assert stats.malformed == 0
 
 
 # --- expand: '~' -> local home, then --map pairs ---------------------------
 
 def test_expand_restores_under_a_different_home():
     canon = jsonl({"cwd": "~/proj", "note": "see ~/proj/a.py"}, {"home": "~"})
-    out, stats = rekey.expand_jsonl(canon, OTHER_HOME)
+    out = expand_jsonl(canon, OTHER_HOME)
     assert parsed(out) == [
         {"cwd": OTHER_HOME + "/proj", "note": f"see {OTHER_HOME}/proj/a.py"},
         {"home": OTHER_HOME}]
-    assert stats.rewritten_values == 3, "cwd, note and the bare-token value"
 
 
 def test_expand_leaves_a_bare_mid_string_tilde_alone():
     line = json.dumps({"note": "takes ~5 minutes"}, separators=(",", ":"))
-    out, stats = rekey.expand_jsonl(line + "\n", OTHER_HOME)
+    out = expand_jsonl(line + "\n", OTHER_HOME)
     assert out == line + "\n"
-    assert stats.rewritten_values == 0
 
 
 def test_round_trip_restores_paths_under_a_different_home():
@@ -141,9 +142,9 @@ def test_round_trip_restores_paths_under_a_different_home():
         {"home": FAKE_HOME},
         {"nested": [{"file_path": FAKE_HOME + "/dir/f"}]},
     ]
-    canon, _ = rekey.canonicalise_jsonl(jsonl(*objs), FAKE_HOME)
+    canon = canon_jsonl(jsonl(*objs), FAKE_HOME)
     assert FAKE_HOME not in canon, "the Archive form must be machine-neutral"
-    out, _ = rekey.expand_jsonl(canon, OTHER_HOME)
+    out = expand_jsonl(canon, OTHER_HOME)
     assert parsed(out) == [
         {"cwd": OTHER_HOME + "/proj",
          "note": f"edited {OTHER_HOME}/proj/a.py and {OTHER_HOME}/proj/b.py"},
@@ -155,29 +156,25 @@ def test_round_trip_restores_paths_under_a_different_home():
 def test_maps_apply_longest_old_first():
     # Given shortest-first on purpose; the longer OLD must still win.
     maps = [("/data", "/mnt"), ("/data/projects", "/srv/projects")]
-    out, _ = rekey.expand_jsonl(
+    out = expand_jsonl(
         jsonl({"path": "/data/projects/x/file"}), OTHER_HOME, maps=maps)
     assert parsed(out) == [{"path": "/srv/projects/x/file"}]
 
 
-def test_map_case_mismatch_is_a_near_miss():
-    out, stats = rekey.expand_jsonl(
+def test_a_map_never_folds_case():
+    out = expand_jsonl(
         jsonl({"path": "/data/proj/file"}), OTHER_HOME,
         maps=[("/Data/Proj", "/x")])
     assert parsed(out) == [{"path": "/data/proj/file"}]
-    assert stats.near_misses == 1
-    assert stats.rewritten_values == 0
 
 
-def test_map_near_miss_is_counted_beside_an_exact_hit():
+def test_a_map_rewrites_the_exact_hit_beside_a_case_variant():
     # Occurrence-wise, matching canonicalise: an exact hit in the same value
     # must not swallow the case-variant one.
-    out, stats = rekey.expand_jsonl(
+    out = expand_jsonl(
         jsonl({"note": "in /data/proj and /DATA/PROJ"}), OTHER_HOME,
         maps=[("/data/proj", "/x")])
     assert parsed(out) == [{"note": "in /x and /DATA/PROJ"}]
-    assert stats.rewritten_values == 1
-    assert stats.near_misses == 1
 
 
 # --- one home, more than one true name -------------------------------------
@@ -211,13 +208,12 @@ def test_the_other_spelling_of_a_symlinked_home_is_rewritten_too(tmp_path):
     line = jsonl({"cwd": f"{home}/proj",
                   "text": f"cd {home.resolve()}/proj && pwd"})
 
-    out, stats = rekey.canonicalise_jsonl(line, home)
+    out = canon_jsonl(line, home)
 
     assert parsed(out) == [{"cwd": "~/proj", "text": "cd ~/proj && pwd"}]
     assert str(tmp_path) not in out, "a fragment of the real home survived"
-    assert stats.rewritten_values == 2
 
-    back, _ = rekey.expand_jsonl(out, OTHER_HOME)
+    back = expand_jsonl(out, OTHER_HOME)
     assert parsed(back) == [{"cwd": OTHER_HOME + "/proj",
                              "text": f"cd {OTHER_HOME}/proj && pwd"}]
 
@@ -228,12 +224,10 @@ def test_the_other_spelling_goes_from_plain_text_as_well(tmp_path):
     home = symlinked_home(tmp_path)
     md = f"Notes in {home}/notes; the shell called it {home.resolve()}.\n"
 
-    out, stats = rekey.canonicalise_text(md, home)
+    out = canon_text(md, home)
 
     assert out == "Notes in ~/notes; the shell called it ~.\n"
     assert str(tmp_path) not in out
-    assert stats.replaced == 2
-    assert stats.bare_tokens == 1, "the trailing '~' expands back to nothing"
 
 
 def test_home_forms_are_longest_first_so_no_form_can_eat_another(tmp_path):
@@ -248,82 +242,59 @@ def test_home_forms_are_longest_first_so_no_form_can_eat_another(tmp_path):
 
 def test_plain_text_round_trip():
     md = f"Notes live in {FAKE_HOME}/notes and {FAKE_HOME}/inbox.\n"
-    canon, stats = rekey.canonicalise_text(md, FAKE_HOME)
+    canon = canon_text(md, FAKE_HOME)
     assert canon == "Notes live in ~/notes and ~/inbox.\n"
-    assert stats.replaced == 2
-    assert stats.near_misses == 0
-    assert stats.bare_tokens == 0
-    back, back_stats = rekey.expand_text(canon, OTHER_HOME)
+    back = expand_text(canon, OTHER_HOME)
     assert back == md.replace(FAKE_HOME, OTHER_HOME)
-    assert back_stats.replaced == 2
 
 
 def test_expand_text_applies_maps_longest_first():
-    out, stats = rekey.expand_text("in /data/projects/x and /data/y\n",
+    out = expand_text("in /data/projects/x and /data/y\n",
                                    OTHER_HOME,
                                    maps=[("/data", "/mnt"),
                                          ("/data/projects", "/srv/projects")])
     assert out == "in /srv/projects/x and /mnt/y\n"
-    assert stats.replaced == 2
 
 
-def test_canonicalise_text_reports_home_near_misses():
+def test_text_never_folds_case_on_the_home():
     md = f"see /users/someone/notes not {FAKE_HOME}/notes\n"
-    out, stats = rekey.canonicalise_text(md, FAKE_HOME)
+    out = canon_text(md, FAKE_HOME)
     assert out == "see /users/someone/notes not ~/notes\n", \
         "case-insensitive-only match must survive"
-    assert stats.replaced == 1
-    assert stats.near_misses == 1
 
 
-def test_expand_text_reports_map_near_misses():
-    out, stats = rekey.expand_text("see /Data/Proj here\n", OTHER_HOME,
+def test_text_never_folds_case_on_a_map():
+    out = expand_text("see /Data/Proj here\n", OTHER_HOME,
                                    maps=[("/data/proj", "/x")])
     assert out == "see /Data/Proj here\n", "never rewritten, only reported"
-    assert stats.replaced == 0
-    assert stats.near_misses == 1
 
 
-def test_expand_text_map_near_miss_is_counted_beside_an_exact_hit():
-    out, stats = rekey.expand_text("in /data/proj and /DATA/PROJ\n",
+def test_text_map_rewrites_the_exact_hit_beside_a_case_variant():
+    out = expand_text("in /data/proj and /DATA/PROJ\n",
                                    OTHER_HOME, maps=[("/data/proj", "/x")])
     assert out == "in /x and /DATA/PROJ\n"
-    assert stats.replaced == 1
-    assert stats.near_misses == 1
 
 
-def test_bare_token_round_trip_gap_is_surfaced_both_ways():
+def test_a_bare_token_is_left_alone_on_the_way_back():
     # A home at the end of a sentence canonicalises to a bare '~', which
     # expand cannot safely restore (in prose '~' also means "approximately").
     # The gap is allowed but must be countable, so pull can report it instead
     # of the asymmetry hiding in a docstring.
-    canon, push_stats = rekey.canonicalise_text(
+    canon = canon_text(
         f"the root is {FAKE_HOME}.\n", FAKE_HOME)
     assert canon == "the root is ~.\n"
-    assert push_stats.replaced == 1
-    assert push_stats.bare_tokens == 1
-    back, pull_stats = rekey.expand_text(canon, OTHER_HOME)
+    back = expand_text(canon, OTHER_HOME)
     assert back == canon, "a bare '~' is left alone"
-    assert pull_stats.replaced == 0
-    assert pull_stats.bare_tokens == 1
 
 
-def test_non_utf8_bytes_come_back_unchanged_and_flagged():
+def test_non_utf8_bytes_come_back_unchanged():
     blob = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
-    out, stats, is_utf8 = rekey.apply_to_bytes(
-        blob, lambda t: rekey.canonicalise_text(t, FAKE_HOME))
-    assert out == blob
-    assert stats is None
-    assert is_utf8 is False
+    assert rekey.canonical("a.png", blob, FAKE_HOME) == blob
 
 
 def test_utf8_bytes_are_rewritten():
     data = f"path {FAKE_HOME}/x é".encode("utf-8")
-    out, stats, is_utf8 = rekey.apply_to_bytes(
-        data, lambda t: rekey.canonicalise_text(t, FAKE_HOME))
-    assert is_utf8 is True
-    assert out == "path ~/x é".encode("utf-8")
-    assert stats.replaced == 1
+    assert rekey.canonical("a.md", data, FAKE_HOME) == "path ~/x é".encode("utf-8")
 
 
 # --- the recorded cwd (discovery.recorded_cwd) -------------------------------

@@ -34,13 +34,13 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from typing import Tuple
 
 CIPHER = "aes-256-cbc"
 ITERATIONS = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256, low-entropy path
 BLOB_ITERATIONS = 1   # master key is 256 random bits; iterations buy nothing
 
 RECOVERY_BYTES = 20             # 160 bits: exactly 32 base32 chars, no padding
+RECOVERY_CHARS = 32
 MASTER_BYTES = 32               # what _derive_master produces, and all it is
 MASTER_SALT = b"carryon.master.v1"
 
@@ -54,7 +54,7 @@ class CryptoError(RuntimeError):
 
 
 def build_args(mode: str, src: pathlib.Path, dst: pathlib.Path,
-               iterations: int = ITERATIONS) -> list:
+               iterations: int = ITERATIONS) -> list[str]:
     """The openssl command line. Kept separate so a test can inspect it."""
     args = [
         "openssl", "enc", f"-{CIPHER}", "-pbkdf2", "-iter", str(iterations),
@@ -78,6 +78,7 @@ def _run(mode: str, src: pathlib.Path, dst: pathlib.Path, passphrase: str,
         input=passphrase + "\n",
         capture_output=True,
         text=True,
+        check=False,
     )
     if result.returncode != 0:
         # openssl leaves a partial or empty file behind on failure. Remove it,
@@ -105,7 +106,7 @@ def decrypt(src: pathlib.Path, dst: pathlib.Path, passphrase: str) -> None:
 # --- recovery key ---
 
 
-def new_recovery_key() -> Tuple[str, bytes]:
+def new_recovery_key() -> tuple[str, bytes]:
     """Generate the trust root (ADR-0004): a display string for the user's
     password manager, and the 32-byte master key derived from it."""
     raw = secrets.token_bytes(RECOVERY_BYTES)
@@ -118,7 +119,7 @@ def parse_recovery_key(text: str) -> bytes:
     """The master key from a typed recovery key. Tolerant of case, spacing and
     hyphens, because this gets typed by hand from a password manager."""
     compact = "".join(text.split()).replace("-", "").upper()
-    if len(compact) != 32:
+    if len(compact) != RECOVERY_CHARS:
         raise CryptoError(
             f"a recovery key has 32 characters (8 groups of 4); "
             f"got {len(compact)}")
@@ -127,7 +128,7 @@ def parse_recovery_key(text: str) -> bytes:
     except binascii.Error:
         raise CryptoError(
             "not a valid recovery key: only letters A-Z and digits 2-7 appear "
-            "in one (0, 1, 8 and 9 never do)")
+            "in one (0, 1, 8 and 9 never do)") from None
     return _derive_master(raw)
 
 
@@ -152,7 +153,7 @@ def _run_bytes(mode: str, data: bytes, passphrase: str,
     try:
         src = tmpdir / "in"
         dst = tmpdir / "out"
-        src.write_bytes(data)
+        _ = src.write_bytes(data)
         _run(mode, src, dst, passphrase, iterations)
         return dst.read_bytes()
     finally:

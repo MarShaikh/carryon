@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import pathlib
 
-from . import bases, config, discovery, fs, rekey, state
+from . import config, discovery, fs, history, rekey, state
 from .text import printable
 from .history import rel_to_home as _rel_to_home
 
@@ -37,7 +37,11 @@ def _effective(cfg, home):
 
 
 def _filed(home, residue, rel) -> pathlib.Path:
-    return bases.project_conflict_dir(home, residue.project_dir) / rel
+    return _conflicts(home, residue) / rel
+
+
+def _conflicts(home, residue) -> pathlib.Path:
+    return history.conflict_dir("projects", residue.key, pathlib.Path(residue.project_dir), home)
 
 
 def _identity(path):
@@ -106,9 +110,9 @@ def _plan(path, found, home, seen: state.State):
     base = seen.filed.get(cwd, {}).get(rel)
     if base is None:
         canon = rekey.canonical(rel, state, home)
-        base = bases.digest(canon)
+        base = history.digest(canon)
     return (local, filed,
-            bases.project_conflict_dir(home, residue.project_dir),
+            _conflicts(home, residue),
             cwd, rel, base)
 
 
