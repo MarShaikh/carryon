@@ -75,3 +75,15 @@ to learn.
 A user-added path has no Adapter behind it, so nothing knows what it is for: no
 `verified_against`, no layout-drift detection, no exclusions. The manifest marks
 it unvouched-for so it does not read like supported agent coverage.
+
+## The identity walk stays
+
+> Note, 2026-12-07 (docs/simplify-plan.md abstraction 9).
+
+The simplification rewrite proposed replacing the walk with a narrower check:
+refuse any path that resolves under `~/.carryon`, plus any file with
+`master.key`'s inode. It was weighed and not built. The narrower check would
+stop refusing a hard link to any other file under `~/.carryon`, such as
+`config.json`, `state.json`, a backup or a filed conflict. The walk
+(`config.state_identities`) answers for all of them, and every leg already asks
+it, so keeping it costs no threading that is not already there.

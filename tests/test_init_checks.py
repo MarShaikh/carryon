@@ -227,7 +227,7 @@ def test_an_archive_whose_index_is_unservable_still_reads_as_occupied(
 def test_init_refuses_an_archive_that_is_only_a_pairing_blob(tmp_path,
                                                              capsys):
     """init A, pair A, and no push yet. `pair` seals a fresh Index before it
-    mints a code (sync.pair), so even this earliest Archive answers the
+    mints a code (commands.pair), so even this earliest Archive answers the
     one-key read - pinned here because occupancy leans on that ordering, and
     a pair that stopped sealing first would reopen the two-keys trap one
     push earlier than the tests above can see."""

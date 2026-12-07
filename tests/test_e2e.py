@@ -244,7 +244,7 @@ def home_spellings(home) -> list:
 
     Resolved and unresolved (a temp dir reaches the test as /var/... and
     resolves to /private/var/...), NFC and NFD, and the dashed project-dir
-    form of each. Worked out here rather than borrowed from sync._home_forms
+    form of each. Worked out here rather than borrowed from rekey.home_forms
     on purpose: the same blind spot in both would hide the leak this exists
     to catch.
     """
@@ -291,7 +291,7 @@ def opens_pairing_blob(blob: bytes, passphrase: str) -> bool:
     Not 'openssl exited 0': the blob carries no tag (the joining machine has
     no key to check one with), so a wrong passphrase leaves about one chance
     in 256 of PKCS#7 padding that happens to validate. A payload that parses
-    is the proof sync._join demands, and the only one that does not flake.
+    is the proof commands.init._join demands, and the only one that does not flake.
     """
     try:
         raw = crypto.unwrap_key(blob, passphrase)
@@ -1098,7 +1098,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
 # member left to land beside a tampered one; whole is the only granularity the
 # object has. Re-pointed at a bit flip in the ciphertext - the only tamper an
 # attacker has left - this leg became stage 12's, line for line and weaker:
-# that one drives the same route through `cli.main` rather than `sync.pull`, so
+# that one drives the same route through `cli.main` rather than `commands.pull`, so
 # the status it pins is the one a user's shell actually sees, and it asks the
 # dry run as well as the apply. Its positive control, its "nothing of the Setup
 # moved" sweep and its "the History was never hostage" leg are the same
@@ -1992,7 +1992,7 @@ def test_a_damaged_state_file_stops_neither_a_push_nor_a_pull(
     The assertions are about what MOVED. A warning is required and is the
     cheap half: what this leg exists for is that A's new Transcript reached
     the Archive and B's pull laid the whole History down anyway, because the
-    high-water mark is deliberately never a gate (`sync._load_state`) and a
+    high-water mark is deliberately never a gate (`state.load`) and a
     guard that stops a machine working is the guard's own defect.
 
     Each command runs under a time limit, because one of these shapes fails by
@@ -2118,7 +2118,7 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
 # is what is left, so the two stages share a route now and the thing that makes
 # this one worth keeping is the one the comment above already gives - it is
 # driven through cli.main, because the status a user's shell sees is the one the
-# `carryon` entry point returns, not the one sync.pull happens to hand back to a
+# `carryon` entry point returns, not the one commands.pull happens to hand back to a
 # test - plus the dry run, which is the call a script makes to decide whether to
 # make the other one.
 

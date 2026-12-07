@@ -178,6 +178,30 @@ seeding Bases from the Index's `machine` field, because a machine name is
 config, not identity. A filed Session conflict is refused by name, because
 Sessions have no Base.
 
+## A diverged Session is decided file by file, and one rule names the object
+
+> Amendment, 2026-12-07 (the simplification rewrite, docs/simplify-plan.md
+> abstractions 1 and 2).
+
+The main Transcript no longer decides anything above the members. When the
+two mains have diverged, the Session is laid down member by member like every
+other case: only the files neither copy extends are filed, under
+`~/.carryon/conflicts/<uuid>/`, and the rest are unioned. Sessions and project
+memory now go through one engine (`history.land`, `history.verdict`), and the
+diverged-main exception was the one place the two differed. This follows the
+rule this ADR opens with: asked per member, never per tree. CONTEXT.md already
+said it: a Session moves as a unit and is not decided as a unit. Sessions still
+have no Base, so `resolve` still refuses a filed Session conflict by name.
+
+The checks that a fetched object is the one the Index names are one rule now:
+`history.verify` for a tree and `stored_setup.stale` for a Setup. That covers
+`_main_mismatch` above, its Session twin and the Setup's stamp check. A project
+is checked by its `tree_hash`. A Session is checked by its main Transcript's
+`main_sha256` and not its `tree_hash`, because 0.2.x computed a Session's
+`tree_hash` from a second read of the files, which can differ from what was
+packed. A Setup is checked by its `SETUP.stamp` against the Index entry's
+`stamp`. Pushes still write every field 0.2.x reads.
+
 ## Consequences
 
 **Pull never deletes, and "never" is per member.** A Transcript this machine

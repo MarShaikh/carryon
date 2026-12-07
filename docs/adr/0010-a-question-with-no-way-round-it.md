@@ -299,3 +299,21 @@ whether every leg goes through it, but what the sentence defining it excludes,
 and whether each exclusion is a fact about the operation or a fact about who
 happens to own the file. The excluded set is where the next findings are, and
 it is a far shorter list to read than every call site.
+
+## Where the functions named above live now
+
+> Note, 2026-12-07 (the simplification rewrite). The text above is left as it
+> was decided. The functions it names have moved:
+
+- `external.write_owned` is `fs.write_owned`, and `external.owner_of` is
+  `fs.held_by`.
+- `config.state_write_path`, `config.read_state_bytes` and
+  `config.write_state_bytes` are `fs.state_write_path`, `fs.read_state_bytes`
+  and `fs.write_state_bytes`.
+- `cli._named_path` is `arguments.named_path`, reached through the argparse
+  converters `arguments.PathArg` and `arguments.Spelled`. There is still one
+  door, and no subcommand normalises anything for itself.
+- `capture.tree_files` is `setup.tree_files`, `history._listing` is the walk in
+  `discovery`, and `destinations/base._local_keys` is
+  `destinations/directory.DirectoryDestination._entries`.
+- `config.validate` is `model.parse_config`.

@@ -30,10 +30,6 @@ class _Depth:
     count = 0
 
 
-def lock_path(home: str | Path) -> Path:
-    return fs.state_dir(home) / LOCK_NAME
-
-
 @contextlib.contextmanager
 def archive_lock(home: str | Path, *, typed: bool = True) -> Generator[None]:
     """Hold the Archive lock for the block: typed waits then exits; untyped raises at once."""

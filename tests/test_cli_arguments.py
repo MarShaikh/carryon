@@ -80,9 +80,9 @@ ARGUMENTS_THAT_NAME_A_PATH = {
 # a '~' resolved on this machine would stop the Archive being machine-neutral.
 ARGUMENTS_WHOSE_MEANING_IS_SETTLED_ELSEWHERE = {
     ("init", "dest"): "a Destination SPEC - destinations.from_spec, which "
-                      "sync.init calls before it mints anything",
+                      "commands.init calls before it mints anything",
     ("init", "machine"): "this machine's name in the Archive - "
-                         "model.machine_name_refusal, asked by sync.init "
+                         "model.machine_name_refusal, asked by commands.init "
                          "before the key is minted or a pairing blob burnt, "
                          "and by model.parse_config on every load and save",
     ("pull", "map"): "a rewrite rule over text inside restored Transcripts, "
