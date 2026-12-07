@@ -39,7 +39,7 @@ from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
-                     keyring, rekey, restore, sync)
+                     keyring, manifest, rekey, restore, sync)
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (SETUP_CATEGORIES,  # noqa: E402
                                    reread_setup, reseal_setup, stored_setup)
@@ -151,11 +151,10 @@ def tamper_index(archived, edit) -> None:
     is a carryon that recorded a shape this one does not know, or an Index
     restored from somewhere it should not have been.
     """
-    master = keyring.fetch_master(home=archived.home_a)
-    dest = destinations.from_spec(archived.dest_spec, archived.home_a)
-    index = archive.load_index(dest, master)
+    from tests.test_archive_robustness import open_archive, seal_index
+    dest, master, index = open_archive(archived)
     edit(index)
-    archive.save_index(dest, master, index)
+    seal_index(dest, master, index)
 
 
 def restored_sessions(home) -> set:
@@ -163,12 +162,13 @@ def restored_sessions(home) -> set:
     return {p.stem for p in root.rglob("*.jsonl")} if root.exists() else set()
 
 
-def fresh_manifest(target: str) -> dict:
+def fresh_manifest(target: str):
     """A manifest as `carryon capture` produces one, holding an externally
     owned skill link. `external` is where a resolved symlink target reaches a
     document - the one field whose value comes from readlink rather than from
     an adapter declaration or a path this machine composed."""
-    return {"tool": "carryon", "version": "0.1.0",
+    return manifest.parse(json.dumps({
+            "tool": "carryon", "version": "0.1.0",
             "captured_at": "2026-07-30T00:00:00Z", "source_home": "~",
             "categories": ["capability"], "scope": "all",
             "agents": {"claude-code": {
@@ -178,7 +178,7 @@ def fresh_manifest(target: str) -> dict:
                            "kind": "skills", "category": "capability",
                            "carried": [], "re_resolvable": [],
                            "external": {"deploy": target}}],
-                "excluded": []}}}
+                "excluded": []}}}).encode())
 
 
 # --- 1. a stored MANIFEST string carryon cannot write back out ---------------
@@ -238,20 +238,16 @@ def pushed_setup(tmp_path):
                 "excluded": [{"path": "~/.codex/auth.json", "what": "creds",
                               "why": LONE_SURROGATE}]}}, "an exclusion note"),
 ])
-def test_a_stored_manifest_string_that_will_not_render_is_dropped_and_named(
+def test_a_stored_manifest_string_that_will_not_encode_still_merges(
         pushed_setup, capsys, agents, what):
     """A partial push regenerates RESTORE.md from the MERGED manifest, and the
     merge takes agents the capture did not produce straight out of the stored
-    document. `_carryable_agent` was written for exactly that rendering - one
-    key left out of a planted entry used to be a KeyError out of
-    `push --category` - and it asks `isinstance(x, str)`, which a lone
-    surrogate answers yes to. write_text then encodes it, strictly, and
-    UnicodeEncodeError came out of the push.
+    document. A lone surrogate is a legal JSON string and a legal str, and
+    write_text encoding one strictly was a UnicodeEncodeError out of the push.
 
-    The plant is pure ASCII valid JSON, which is the part that matters and is
-    unchanged by sealing: nothing between the stored document and the crash
-    looks at bytes, so a key holder's carryon writing a string this one
-    cannot encode reaches the same place an attacker's did.
+    It used to be dropped and named. Now nothing needs dropping: MANIFEST.json
+    is written escaped, and RESTORE.md renders every string through
+    `printable`, so the merge carries the stored agent forward whole.
     """
     raw = plant_stored_manifest(pushed_setup.dest_root, "machine-a", agents,
                                 pushed_setup.home)
@@ -261,17 +257,12 @@ def test_a_stored_manifest_string_that_will_not_render_is_dropped_and_named(
     assert sync.push(ns(apply=True, category="config"),
                      pushed_setup.home) == 0, \
         f"{what} that will not encode ended the push"
-    out = capsys.readouterr().out
 
-    assert "codex" in out, \
-        f"{what} was dropped from the Archive's MANIFEST without a word"
     stored = reread_setup(pushed_setup.dest_root, "machine-a")
-    assert (stored / "RESTORE.md").is_file(), "the push wrote no RESTORE.md"
-    # The whole entry goes when the unrenderable string is the agent's own,
-    # the one item goes when it is an item's - what matters either way is
-    # that the string this machine could not write is not what it published.
-    assert "\\ud800" not in (stored / "MANIFEST.json").read_text(), \
-        "the string carryon cannot render was carried into the Archive anyway"
+    assert (stored / "RESTORE.md").read_text(), "the push wrote no RESTORE.md"
+    merged = json.loads((stored / "MANIFEST.json").read_text())
+    assert "codex" in merged["agents"], \
+        f"{what} took its stored agent out of the Archive's MANIFEST"
 
 
 def test_a_stored_manifest_the_push_can_render_still_carries_its_agents(

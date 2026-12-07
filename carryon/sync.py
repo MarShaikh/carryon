@@ -52,6 +52,8 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
+from . import entries
+from . import manifest as mf
 from . import (archive, capture, choosing, config, crypto, destinations,
                discovery, fs, history_legs, keyring, lock, prompting, rekey,
                setup_mark, state)
@@ -83,12 +85,12 @@ from .pairing import (LOCATOR_CHARS, PAIR_ALPHABET,  # noqa: F401
 from .setup_in import (_declared_paths, _restore_setup_item,  # noqa: F401
                        _setup_target, _setup_writes)
 from .setup_out import (_canon_home, _home_forms,  # noqa: F401
-                        _neutralise_manifest, _neutralise_staged_setup,
+                        _neutralise_staged_setup,
                         _push_partial_setup)
 from .stored_setup import (_choose_setup_source,  # noqa: F401
                            _index_setup_names, _machine_name_refusal,
                            _no_setup_source_note, _setup_catalogue,
-                           _stored_manifest, _vouched_machines)
+                           _vouched_machines)
 
 
 # --- shared helpers ----------------------------------------------------------
@@ -806,7 +808,7 @@ def _push(args, home, held) -> int:
         # The seal already says a key holder wrote this Setup (ADR-0014).
         # What the Index has to carry is the question no seal answers: WHICH
         # of the Setups that open is the current one.
-        index.setups[machine] = {"pushed_at": now, "stamp": setup_stamp}
+        index.setups[machine] = entries.SetupEntry(now, setup_stamp)
         index_changed = True
     if apply and index_changed:
         archive.save_index(dest, master, index)
@@ -1238,7 +1240,9 @@ def _pull(args, home, held) -> int:
                     refusal = setup_freshness(staging, source,
                                               setups[source])
                     if refusal is None:
-                        manifest, why = _stored_manifest(staging)
+                        manifest = mf.read(staging)
+                        if isinstance(manifest, str):
+                            manifest, why = None, f"the stored Setup's {manifest}"
                 if refusal is not None:
                     setup_denied = True
                     setup_lines.append(f"Setup: not restored - {refusal[0]}")
@@ -1314,13 +1318,13 @@ def _pull(args, home, held) -> int:
                     setup_lines.append(
                         f"Setup: {'restored' if apply else 'to restore'} "
                         f"from machine '{printable(source)}' (pushed "
-                        f"{printable(setups[source]['pushed_at'])}): "
+                        f"{printable(setups[source].pushed_at)}): "
                         f"{_n(count, 'file')} "
                         f"{'written' if apply else 'to write'}")
                     if apply:
                         _settle_pulled_setup(
                             home, st, effective, staging,
-                            setups[source].get("index_stamp"),
+                            setups[source].stamp,
                             setup_mark.whole(setup_categories), leg_short)
         setup_lines += setup_notes
 

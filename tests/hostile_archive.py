@@ -43,7 +43,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state, tars  # noqa: E402
-from carryon import (archive, config, crypto, destinations,  # noqa: E402
+from carryon import (archive, config, crypto, destinations, entries,  # noqa: E402
                      keyring, sync)
 from carryon.model import Config  # noqa: E402
 
@@ -216,9 +216,9 @@ def author_setup(dest_root, machine, items, captured_at=None,
     # invented one: an invented stamp is refused as a replayed tree, which is
     # a real refusal and not the one these suites are about.
     index = archive.load_index(dest, master)
-    entry = index.setups.get(machine, {}) or {}
+    entry = index.setups.get(machine) or entries.SetupEntry("", "")
     (base / archive.SETUP_STAMP_NAME).write_bytes(
-        archive.stamp_bytes(entry.get("pushed_at", ""), entry.get("stamp", "")))
+        archive.stamp_bytes(entry.pushed_at, entry.stamp))
     archive.put_setup(dest, master, machine, base)
     _UNSEALED.pop((str(dest_root), machine), None)
 
@@ -312,11 +312,10 @@ def reseal_setup(dest_root, machine, home_with_key) -> None:
     master = keyring.fetch_master(home=home_with_key)
     dest = destinations.from_spec(str(dest_root), home_with_key)
     index = archive.load_index(dest, master)
-    entry = index.setups.get(machine, {}) or {}
+    entry = index.setups.get(machine) or entries.SetupEntry("", "")
     base = stored_setup(dest_root, machine)
     (base / archive.SETUP_STAMP_NAME).write_bytes(
-        archive.stamp_bytes(entry.get("pushed_at", ""),
-                            entry.get("stamp", "")))
+        archive.stamp_bytes(entry.pushed_at, entry.stamp))
     archive.put_setup(dest, master, machine, base)
 
 
@@ -374,9 +373,9 @@ def archive_plaintext_containing(dest_root, needle) -> list:
             hits.append(where)
 
     labelled = [(archive.INDEX_KEY, archive.INDEX_LABEL)]
-    labelled += [(meta["object"], archive.session_label(uuid))
+    labelled += [(meta.obj, archive.session_label(uuid))
                  for uuid, meta in index.sessions.items()]
-    labelled += [(meta["object"], archive.project_label(cwd))
+    labelled += [(meta.obj, archive.project_label(cwd))
                  for cwd, meta in index.projects.items()]
     labelled += [(archive.setup_key(m), archive.setup_label(m))
                  for m in index.setups]

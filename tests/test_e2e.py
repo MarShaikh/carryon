@@ -270,9 +270,9 @@ def sealed_objects(dest, master) -> list:
     """
     index = archive.load_index(dest, master)
     objects = [(archive.INDEX_LABEL, archive.INDEX_KEY)]
-    objects += [(archive.session_label(uuid), meta["object"])
+    objects += [(archive.session_label(uuid), meta.obj)
                 for uuid, meta in index.sessions.items()]
-    objects += [(archive.project_label(cwd), meta["object"])
+    objects += [(archive.project_label(cwd), meta.obj)
                 for cwd, meta in index.projects.items()]
     objects += [(archive.setup_label(machine), archive.setup_key(machine))
                 for machine in index.setups]
@@ -635,8 +635,8 @@ def test_a_session_served_at_another_sessions_key_is_withheld_and_flagged(
     dest = joined.dest
     master = keyring.fetch_master(home=joined.home_b)
     index = archive.load_index(dest, master)
-    dest.write(index.sessions[U2]["object"],
-               dest.read(index.sessions[U1]["object"]))
+    dest.write(index.sessions[U2].obj,
+               dest.read(index.sessions[U1].obj))
 
     assert sync.pull(ns(apply=True), joined.home_b) == 2
     out = capsys.readouterr().out
@@ -675,10 +675,10 @@ def test_pushing_back_from_b_leaves_neither_machines_home_in_the_archive(
     assert set(index.sessions) == {U1, U2, U3, UB}
     assert set(index.setups) == {"mac-a", "box-b"}
     for uuid in (U1, U2):
-        key = index.sessions[uuid]["object"]
+        key = index.sessions[uuid].obj
         assert joined.dest.read(key) == untouched[key], \
             f"{uuid} was re-uploaded although both machines agree on it"
-    key = index.sessions[U3]["object"]
+    key = index.sessions[U3].obj
     assert joined.dest.read(key) == untouched[key], \
         "B's divergent copy of U3 overwrote A's in the Archive"
 
@@ -711,12 +711,12 @@ def test_recovery_key_alone_reopens_the_index(journey):
     master = crypto.parse_recovery_key(journey.recovery)
     index = archive.load_index(journey.dest, master)
     assert set(index.sessions) == {U1, U2, U3}
-    assert index.setups["mac-a"]["pushed_at"]
+    assert index.setups["mac-a"].pushed_at
 
     # The Index is a catalogue, not the History: 'the last resort' has to
     # mean the same key opens the Sessions it points at, seal and all.
     tar = archive.get_session(journey.dest, master, U2,
-                              index.sessions[U2]["object"])
+                              index.sessions[U2].obj)
     members = tarfile.open(fileobj=io.BytesIO(tar)).getnames()
     assert U2 + ".jsonl" in members
 
@@ -770,7 +770,7 @@ def plant_hostile(joined) -> pathlib.Path:
     #     restored anything at all.
     master = keyring.fetch_master(home=home_b)
     index = archive.load_index(joined.dest, master)
-    victim = index.sessions[U1]["object"]
+    victim = index.sessions[U1].obj
     blob = bytearray(joined.dest.read(victim))
     blob[-1] ^= 0xFF
     joined.dest.write(victim, bytes(blob))
@@ -951,9 +951,9 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     # one this test planted, and B's push neither adopted it nor rewrote it.
     index = archive.load_index(joined.dest, master)
     named = [(archive.INDEX_LABEL, archive.INDEX_KEY)]
-    named += [(archive.session_label(uuid), meta["object"])
+    named += [(archive.session_label(uuid), meta.obj)
               for uuid, meta in index.sessions.items()]
-    named += [(archive.project_label(cwd), meta["object"])
+    named += [(archive.project_label(cwd), meta.obj)
               for cwd, meta in index.projects.items()]
     named += [(archive.setup_label(machine), archive.setup_key(machine))
               for machine in index.setups]
@@ -1139,7 +1139,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
 
     master = keyring.fetch_master(home=home_b)
     entry_before = archive.load_index(joined.dest, master).sessions[U1]
-    blob_before = joined.dest.read(entry_before["object"])
+    blob_before = joined.dest.read(entry_before.obj)
 
     assert sync.push(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
@@ -1152,7 +1152,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
     assert "History: 1 Session pushed (1 unchanged, 2 skipped)" in out
 
     # the Archive's longer copy survived, object and Index entry both
-    assert joined.dest.read(entry_before["object"]) == blob_before, \
+    assert joined.dest.read(entry_before.obj) == blob_before, \
         "a push from behind overwrote the Archive's longer copy"
     index_after = archive.load_index(joined.dest, master)
     assert index_after.sessions[U1] == entry_before, \
@@ -1728,7 +1728,7 @@ def _stored_session_members(dest, master, uuid) -> dict:
     """{member name: bytes} of the Archive's copy of one Session tree."""
     index = archive.load_index(dest, master)
     tar_bytes = archive.get_session(dest, master, uuid,
-                                    index.sessions[uuid]["object"])
+                                    index.sessions[uuid].obj)
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
         return {m.name: tar.extractfile(m).read()
                 for m in tar.getmembers() if m.isfile()}
@@ -1778,7 +1778,7 @@ def damage_archive(joined) -> str:
     """
     master = keyring.fetch_master(home=joined.home_b)
     dest = joined.dest
-    victim = archive.load_index(dest, master).sessions[U1]["object"]
+    victim = archive.load_index(dest, master).sessions[U1].obj
     dest.write(victim, crypto.seal(b"a lost block, not a tar", master,
                                    archive.session_label(U1)))
     bad_key = U2 + LONE_SURROGATE
@@ -2364,7 +2364,7 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
     assert set(index.sessions) == {U1, U2, U3, UB}
     assert set(index.setups) == {"mac-a", "box-b"}
     for uuid, meta in index.sessions.items():
-        plain = crypto.unseal(reader.read(meta["object"]), master,
+        plain = crypto.unseal(reader.read(meta.obj), master,
                               archive.session_label(uuid))
         with tarfile.open(fileobj=io.BytesIO(plain)) as tar:
             assert tar.getmembers(), f"the object for {uuid} holds no member"

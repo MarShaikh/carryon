@@ -22,6 +22,7 @@ from typing import Literal
 
 from carryon import config, fs, rekey, secrets, tars
 from carryon.discovery import Kind, Tree
+from carryon.entries import HistoryEntry
 from carryon.model import Adapter, Chats
 
 Members = dict[str, bytes]        # member path -> canonical bytes
@@ -77,19 +78,17 @@ def stored(tar_bytes: bytes, what: object) -> Members | str:
         return str(exc)
 
 
-def verify(entry: Mapping[str, object], found: Members) -> str | None:
+def verify(entry: HistoryEntry, found: Members) -> str | None:
     """The one rule for anything fetched: it is the object the sealed Index records.
 
     A Session is checked by its main Transcript's digest, which every carryon has written; its
     tree_hash came from a second read of the files in 0.2.x and can differ from what was packed.
     """
-    main, sha = entry.get("main_path"), entry.get("main_sha256")
-    if isinstance(main, str) and main and isinstance(sha, str) and sha:
-        return _verify_main(main, sha, found)
-    expected = entry.get("tree_hash")
-    if not isinstance(expected, str) or not expected:
+    if entry.main is not None and entry.main.path and entry.main.sha256:
+        return _verify_main(entry.main.path, entry.main.sha256, found)
+    if not entry.tree_hash:
         return "the Index records no hash for it, so nothing says this object is the current one"
-    return None if tree_hash(found) == expected else (
+    return None if tree_hash(found) == entry.tree_hash else (
         "the stored tree is not the version the Index records - an older copy, served back in "
         "place of the current one")
 

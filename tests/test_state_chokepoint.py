@@ -849,8 +849,9 @@ ALLOWED_READS = {
     ("setup_out.py", "_neutralise_staged_setup"): (
         "carryon's own staging tree, already captured through the gate",
         ("read_bytes",)),
-    ("stored_setup.py", "_stored_manifest"): (
-        "the stored Setup in carryon's staging", ("read_text",)),
+    ("manifest.py", "read"): (
+        "MANIFEST.json out of a Setup that has already unsealed into "
+        "carryon's own staging", ("read_bytes",)),
     ("authentication.py", "stamped_or_none"): (
         "SETUP.stamp out of a Setup that has already unsealed, so these bytes "
         "were a master key holder's before this function saw them (ADR-0014)",
@@ -867,7 +868,7 @@ ALLOWED_READS = {
         "copy of this push's slice over the top. Both sides are carryon's "
         "own - the stored half came out of a sealed object under the master "
         "key, the staged half through the capture gate",
-        ("read_bytes", "shutil.copyfile")),
+        ("shutil.copyfile",)),
     ("tars.py", "tree_hash"): ("a Setup tree carryon staged",
                                ("read_bytes",)),
     ("destinations/directory.py", "read"): (
@@ -931,7 +932,9 @@ ALLOWED_WRITES = {
         "a temp file this call made, handed to rclone", ("write",)),
     ("archive.py", "save_index"): ("Destination.write, the Archive chokepoint",
                                    ("write",)),
-    ("archive.py", "_put"): (
+    ("archive.py", "put_session"): (
+        "Destination.write, the Archive chokepoint", ("write",)),
+    ("archive.py", "put_project"): (
         "Destination.write, the Archive chokepoint", ("write",)),
     ("archive.py", "put_setup"): (
         "Destination.write, the Archive chokepoint - a Setup is one sealed "
@@ -955,7 +958,7 @@ ALLOWED_WRITES = {
         "deleted by the same function", ("write",)),
     ("setup_out.py", "_neutralise_staged_setup"): (
         "carryon's own staging tree, under a staging root config."
-        "state_write_path answered for", ("write_bytes", "write_text",
+        "state_write_path answered for", ("write_bytes", "write_bytes",
                                           "write_text")),
     ("setup_out.py", "_push_partial_setup"): (
         "the merged overlay tree, a TemporaryDirectory this call made: this "
@@ -964,7 +967,7 @@ ALLOWED_WRITES = {
         "overlay is something carryon composes locally and seals, rather than "
         "something the Destination did for it by accepting writes for some "
         "keys and not others", ("shutil.copyfile", "write_bytes",
-                                "write_text", "write_text")),
+                                "write_bytes", "write_text")),
     ("sync.py", "_push"): ("carryon's own staging tree", ("write_bytes",)),
     ("crypto.py", "_run_bytes"): ("a TemporaryDirectory this call made",
                                   ("write_bytes",)),

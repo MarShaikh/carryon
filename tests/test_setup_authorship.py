@@ -176,11 +176,8 @@ def test_an_item_cannot_name_the_stored_setups_own_manifest_as_its_source(
 @pytest.mark.parametrize("planted", [
     {"name": "planted", "items": []},                 # no 'excluded'
     {"name": "planted", "excluded": []},              # no 'items'
-    {"name": "planted", "excluded": {}, "items": 3},  # 'items' not iterable
-    {"name": 7, "excluded": [{"path": 1}], "items": [{"src": 2}]},
-    "not an agent entry at all",
 ])
-def test_a_stored_manifest_shape_carryon_never_writes_is_not_a_traceback(
+def test_a_stored_agent_missing_a_list_merges_as_an_empty_one(
         paired, capsys, planted):
     doc = stored_manifest(paired.dest_root, "machine-a")
     doc["agents"]["planted"] = planted
@@ -192,6 +189,32 @@ def test_a_stored_manifest_shape_carryon_never_writes_is_not_a_traceback(
     merged = stored_manifest(paired.dest_root, "machine-a")
     assert "claude-code" in merged["agents"], \
         "the honest agent was lost along with the planted one"
+    assert "planted" in merged["agents"]
+
+
+@pytest.mark.parametrize("planted", [
+    {"name": "planted", "excluded": {}, "items": 3},  # 'items' not iterable
+    {"name": 7, "excluded": [{"path": 1}], "items": [{"src": 2}]},
+    "not an agent entry at all",
+])
+def test_a_stored_manifest_shape_carryon_never_writes_refuses_a_partial_push(
+        paired, capsys, planted):
+    """A partial push merges onto the stored MANIFEST, and pull restores only
+    what that names. Merging around an entry it cannot read would drop that
+    entry from every later pull, so the push refuses by name, leaving the
+    stored Setup as it was; a whole push replaces it."""
+    doc = stored_manifest(paired.dest_root, "machine-a")
+    doc["agents"]["planted"] = planted
+    write_stored_manifest(paired.dest_root, "machine-a", doc, paired.home_a)
+    before = stored_object(paired.dest_root, "machine-a").read_bytes()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exc:
+        sync.push(ns(apply=True, category="config"), paired.home_a)
+
+    assert "MANIFEST.json is not one carryon wrote" in str(exc.value)
+    assert "Push the whole Setup" in str(exc.value)
+    assert stored_object(paired.dest_root, "machine-a").read_bytes() == before
 
 
 def test_a_partial_push_drops_a_top_level_key_carryon_never_writes(
@@ -253,9 +276,9 @@ def test_the_catalogue_reports_the_time_the_index_vouches_for(paired, capsys):
 
     setups, _ = sync._setup_catalogue(dest, index)
 
-    assert setups["machine-a"]["pushed_at"] == \
-        index.setups["machine-a"]["pushed_at"]
-    assert setups["machine-a"]["pushed_at"] != "9999-12-31T23:59:59Z"
+    assert setups["machine-a"].pushed_at == \
+        index.setups["machine-a"].pushed_at
+    assert setups["machine-a"].pushed_at != "9999-12-31T23:59:59Z"
 
 
 # --- whether the Setup is theirs at all --------------------------------------
@@ -356,7 +379,6 @@ def test_an_unvouched_setup_never_wins():
     the exception had become choose-then-refuse, with the freshness check
     refusing the chosen Setup as a replay.
     """
-    setups = {"laptop": {"pushed_at": "2026-01-01T00:00:00Z",
-                         "vouched": False}}
+    setups = {"laptop": None}  # in the Archive, and no Index entry names it
 
     assert sync._choose_setup_source(setups) == (None, ["laptop"])

@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.manifest import to_json  # noqa: E402
 from carryon import capture, layout  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 
@@ -35,6 +36,7 @@ def test_missing_required_item_is_reported_not_silent(tmp_path):
     (home / ".claude" / "settings.json").unlink()  # the agent moved it
 
     code, manifest = capture.run(out=tmp_path / "b", dry=True, home=home)
+    manifest = to_json(manifest)
 
     drift = manifest["agents"]["claude-code"]["layout_drift"]
     assert ".claude/settings.json" in drift, \
@@ -45,6 +47,7 @@ def test_missing_optional_item_is_not_drift(tmp_path):
     home = build_home(tmp_path)
     # keybindings.json is genuinely optional - most people have none
     code, manifest = capture.run(out=tmp_path / "b", dry=True, home=home)
+    manifest = to_json(manifest)
 
     drift = manifest["agents"]["claude-code"]["layout_drift"]
     assert ".claude/keybindings.json" not in drift

@@ -52,7 +52,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import (archive, config, destinations, keyring,  # noqa: E402
+from carryon import (archive, config, crypto, destinations, keyring,  # noqa: E402
                      rekey, sync)
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (EVIL_SETTINGS, author_setup,  # noqa: E402
@@ -86,6 +86,20 @@ def seal_index(home, dest_root, index) -> None:
     master = keyring.fetch_master(home=home)
     archive.save_index(destinations.from_spec(str(dest_root), home), master,
                        index)
+
+
+def edit_index(home, dest_root, edit) -> None:
+    """Re-seal the Index as raw JSON with `edit` applied: a shape another
+    carryon wrote, which this one's typed writer never would."""
+    master = keyring.fetch_master(home=home)
+    dest = destinations.from_spec(str(dest_root), home)
+    blob = dest.read(archive.INDEX_KEY)
+    raw = ({"version": 1, "revision": 0, "setups": {}} if blob is None else
+           json.loads(crypto.unseal(blob, master, archive.INDEX_LABEL)))
+    edit(raw)
+    raw["revision"] += 1
+    dest.write(archive.INDEX_KEY, crypto.seal(
+        json.dumps(raw).encode(), master, archive.INDEX_LABEL))
 
 
 # --- the replayed empty Index ------------------------------------------------
@@ -361,12 +375,12 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    index = open_index(home_a, dest_root)
-    index.sessions["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] = {
-        "agent": "claude-code", "cwd": "~/code/app", "tree_hash": "x"}
-    index.projects["~/code/app"] = {"agent": "claude-code",
-                                       "tree_hash": "x"}
-    seal_index(home_a, dest_root, index)
+    def plant(raw):
+        raw.setdefault("sessions", {})["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] = {
+            "agent": "claude-code", "cwd": "~/code/app", "tree_hash": "x"}
+        raw.setdefault("projects", {})["~/code/app"] = {
+            "agent": "claude-code", "tree_hash": "x"}
+    edit_index(home_a, dest_root, plant)
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
@@ -379,7 +393,8 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
     out = capsys.readouterr().out
 
     assert "History: " in out, "the pull ended before its report"
-    assert "in the Archive couldn't be opened" in out
+    assert "2 Index entries couldn't be read" in out
+    assert "it records no 'object'" in out, "the refusal does not name the field"
 
 
 def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
@@ -403,9 +418,8 @@ def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
     dest_root = tmp_path / "archive"
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
     assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
-    index = open_index(home_a, dest_root)
-    index.setups["machine-a"]["pushed_at"] = 17
-    seal_index(home_a, dest_root, index)
+    edit_index(home_a, dest_root,
+               lambda raw: raw["setups"]["machine-a"].update(pushed_at=17))
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
@@ -428,9 +442,8 @@ def test_an_index_setup_entry_that_is_not_an_object_is_a_report_line(
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
     sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    index = open_index(home_a, dest_root)
-    index.setups["machine-a"] = "not an object"
-    seal_index(home_a, dest_root, index)
+    edit_index(home_a, dest_root,
+               lambda raw: raw["setups"].update({"machine-a": "not an object"}))
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)

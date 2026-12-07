@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.entries import HistoryEntry, Main  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import archive, crypto  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
@@ -33,11 +34,10 @@ TAR = b"\x1f\x8b fake session tree tar bytes" * 20
 
 
 def make_meta():
-    return {
-        "agent": "claude", "cwd": CWD, "machine": "laptop",
-        "tree_hash": "a" * 64, "main_size": 123, "main_sha256": "b" * 64,
-        "pushed_at": "2026-07-29T00:00:00Z",
-    }
+    return HistoryEntry(obj="carryon/sessions/x.tar.enc", agent="claude", cwd=CWD,
+                        machine="laptop", tree_hash="a" * 64,
+                        main=Main("main.jsonl", "b" * 64, 123),
+                        pushed_at="2026-07-29T00:00:00Z")
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def test_missing_index_is_a_fresh_empty_structure(dest):
 
 
 def test_fresh_index_is_not_shared_state(dest):
-    archive.load_index(dest, MASTER).sessions["x"] = {}
+    archive.load_index(dest, MASTER).sessions["x"] = make_meta()
     assert archive.load_index(dest, MASTER).sessions == {}
 
 
@@ -83,17 +83,15 @@ def test_load_index_with_the_wrong_key_is_a_helpful_systemexit(dest):
 
 
 def test_session_put_get_round_trip(dest):
-    meta = make_meta()
-    key = archive.put_session(dest, MASTER, UUID, TAR, meta)
+    key = archive.put_session(dest, MASTER, UUID, TAR)
 
     assert key.startswith("carryon/sessions/")
     assert key.endswith(".tar.enc")
-    assert meta["object"] == key, "meta is completed for the Index entry"
     assert archive.get_session(dest, MASTER, UUID, key) == TAR
 
 
 def test_object_names_hide_the_uuid(dest):
-    key = archive.put_session(dest, MASTER, UUID, TAR, make_meta())
+    key = archive.put_session(dest, MASTER, UUID, TAR)
 
     stored = dest.list()
     assert stored == [key]
@@ -110,12 +108,12 @@ def test_object_names_hide_the_uuid(dest):
 
 def test_session_object_name_is_deterministic_per_key(dest):
     """Re-pushing a Session must overwrite its one object, not accumulate."""
-    k1 = archive.put_session(dest, MASTER, UUID, TAR, make_meta())
-    k2 = archive.put_session(dest, MASTER, UUID, TAR + b"more", make_meta())
+    k1 = archive.put_session(dest, MASTER, UUID, TAR)
+    k2 = archive.put_session(dest, MASTER, UUID, TAR + b"more")
     assert k1 == k2
     assert dest.list("carryon/sessions/") == [k1]
 
-    under_other = archive.put_session(dest, OTHER_MASTER, UUID, TAR, make_meta())
+    under_other = archive.put_session(dest, OTHER_MASTER, UUID, TAR)
     assert under_other != k1, "names must depend on the master key"
 
 
@@ -159,20 +157,18 @@ def test_an_object_key_the_index_should_not_hold_is_refused_by_name(dest,
 
 
 def test_project_residue_round_trip(dest):
-    meta = make_meta()
-    key = archive.put_project(dest, MASTER, CWD, TAR, meta)
+    key = archive.put_project(dest, MASTER, CWD, TAR)
 
     assert key.startswith("carryon/projects/")
     assert key.endswith(".tar.enc")
-    assert meta["object"] == key
     assert archive.get_project(dest, MASTER, CWD, key) == TAR
     assert all(CWD not in k and "some-project" not in k for k in dest.list())
 
 
 def test_session_and_project_labels_do_not_collide(dest):
     """Same identifier string, different label domains, different names."""
-    s = archive.put_session(dest, MASTER, "same-id", TAR, make_meta())
-    p = archive.put_project(dest, MASTER, "same-id", TAR, make_meta())
+    s = archive.put_session(dest, MASTER, "same-id", TAR)
+    p = archive.put_project(dest, MASTER, "same-id", TAR)
     assert s.split("/")[-1] != p.split("/")[-1]
 
 
@@ -300,8 +296,7 @@ def test_a_tampered_object_is_refused_with_an_explanation(dest):
     """A CryptoError partway through a pull reaches the user as a traceback;
     load_index already turns the same failure into a written refusal, and
     get_session/get_project sit on exactly the same untrusted path."""
-    meta = make_meta()
-    key = archive.put_session(dest, MASTER, UUID, TAR, meta)
+    key = archive.put_session(dest, MASTER, UUID, TAR)
     blob = bytearray(dest.read(key))
     blob[-1] ^= 0x01
     dest.write(key, bytes(blob))

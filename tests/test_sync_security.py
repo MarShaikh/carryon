@@ -38,6 +38,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from tests.hostile_archive import record_revision  # noqa: E402
 from carryon import state  # noqa: E402
 from carryon import config, destinations, rekey, sync  # noqa: E402
+from carryon import manifest as mf  # noqa: E402
+from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
     SETUP_CATEGORIES, ListsOneExtraKey, archive_plaintext_containing,
@@ -365,10 +367,8 @@ def test_a_newer_unvouched_setup_is_ignored_not_chosen(paired):
     This was `test_the_unvouched_flag_describes_the_chosen_source`. The flag
     went with ADR-0014's amendment, because a chosen Setup is now always a
     vouched one."""
-    setups = {"machine-a": {"pushed_at": "2026-01-01T00:00:00Z",
-                            "vouched": True},
-              "machine-b": {"pushed_at": "9999-12-31T23:59:59Z",
-                            "vouched": False}}
+    setups = {"machine-a": SetupEntry("2026-01-01T00:00:00Z", "stamp"),
+              "machine-b": None}  # unvouched: no Index entry, whatever it claims
     assert sync._choose_setup_source(setups) == ("machine-a", ["machine-b"])
 
 
@@ -474,7 +474,7 @@ def test_a_symlink_inside_a_stored_tree_item_is_not_read_through(
     cfg = config.load(paired.home_b)
     declared = sync._declared_paths(
         sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(doc, staging, paired.home_b, declared)
+    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
 
     sources = [str(src) for _, src in writes]
     assert not any("pwn.md" in s for s in sources), \
@@ -516,10 +516,10 @@ def test_a_pre_sealing_setup_tree_is_named_and_does_not_abort_the_pull(
     Archive written before sealing holds.
 
     It is not restored, and it must not be: nothing in a plaintext tree says
-    a key holder wrote it, which is the whole of why sealing happened. What
-    this pins is that it is refused BY NAME and the pull still finishes, so
-    an Archive from before the change fails loudly rather than either
-    silently restoring or taking the run down with it.
+    a key holder wrote it, which is the whole of why sealing happened. No
+    published carryon wrote one (docs/simplify-plan.md, 15), so it is not a
+    Setup at all; what names the gap is the Index, which records a Setup
+    for machine-a that the Archive no longer holds - and the pull finishes.
     """
     setups = paired.dest_root / "carryon" / "setups"
     (setups / "machine-a.tar.enc").unlink()
@@ -531,8 +531,8 @@ def test_a_pre_sealing_setup_tree_is_named_and_does_not_abort_the_pull(
     out = capsys.readouterr().out
 
     assert "machine-a" in out, "the pre-sealing tree is not named at all"
-    assert "unencrypted, from an older carryon" in out, \
-        "the report does not say why it cannot be used"
+    assert "the Archive holds none of them" in out, \
+        "the report does not say why nothing was restored"
     assert not (paired.home_b / ".claude" / "settings.json").exists(), \
         "a plaintext Setup tree was restored (ADR-0014)"
 
@@ -546,7 +546,7 @@ def test_a_machine_name_no_destination_key_can_hold_is_skipped_not_fatal(
     out of the very next read as a ValueError - a traceback out of a pull
     whose History was already on disk, which an attacker with write access to
     the Destination could trigger at will."""
-    evil = "carryon/setups/back\\slash/MANIFEST.json"
+    evil = "carryon/setups/back\\slash.tar.enc"
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
     monkeypatch.setattr(sync.destinations, "from_spec",
                         lambda spec, home: ListsOneExtraKey(real, evil))
@@ -593,7 +593,7 @@ def test_every_manifest_item_is_either_written_or_refused(tmp_path, paired):
     cfg = config.load(paired.home_b)
     declared = sync._declared_paths(
         sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(doc, staging, paired.home_b, declared)
+    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
 
     assert len(writes) == 1
     assert len(refused) == 2, (
@@ -674,10 +674,11 @@ def test_a_case_variant_home_is_not_published(tmp_path):
     variant = str(home).replace("Home_f", "home_f")
     doc = {"agents": {"claude-code": {"items": [
         {"src": ".claude/skills", "dst": "claude/skills", "kind": "skills",
+         "category": "capability",
          "external": {"shipping": variant + "/dotfiles/skills/shipping"}}]}}}
 
-    neutral, withheld = sync._neutralise_manifest(doc, home)
-    published = json.dumps(neutral)
+    neutral, withheld = mf.neutral(mf.parse(json.dumps(doc).encode()), home)
+    published = mf.dumps(neutral).decode()
     assert variant not in published, "a case-variant home was published"
     assert withheld >= 1
 
@@ -691,10 +692,11 @@ def test_a_unicode_variant_home_is_not_published(tmp_path):
     decomposed = unicodedata.normalize("NFD", str(home))
     doc = {"agents": {"claude-code": {"items": [
         {"src": ".claude/skills", "dst": "claude/skills", "kind": "skills",
+         "category": "capability",
          "external": {"shipping": decomposed + "/dotfiles/skills/x"}}]}}}
 
-    neutral, _ = sync._neutralise_manifest(doc, home)
-    published = json.dumps(neutral, ensure_ascii=False)
+    neutral, _ = mf.neutral(mf.parse(json.dumps(doc).encode()), home)
+    published = json.dumps(mf.to_json(neutral), ensure_ascii=False)
     assert decomposed not in published
     assert "~/dotfiles/skills/x" in published, \
         "a decomposed home should canonicalise, not merely vanish"

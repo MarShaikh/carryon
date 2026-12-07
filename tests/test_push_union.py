@@ -129,11 +129,11 @@ def stored_session(pushed) -> tuple:
     dest = DirectoryDestination(pushed.root)
     index = archive.load_index(dest, master)
     meta = index.sessions[UUID_1]
-    blob = dest.read(meta["object"])
-    tar = archive.get_session(dest, master, UUID_1, meta["object"])
+    blob = dest.read(meta.obj)
+    tar = archive.get_session(dest, master, UUID_1, meta.obj)
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-        main = t.extractfile(meta["main_path"]).read()
-    return meta["object"], blob, main
+        main = t.extractfile(meta.main.path).read()
+    return meta.obj, blob, main
 
 
 def stored_texts(pushed) -> list:
@@ -293,7 +293,7 @@ def test_push_with_an_identical_main_but_a_changed_tree_replaces(
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
     meta = archive.load_index(dest, master).sessions[UUID_1]
-    tar = archive.get_session(dest, master, UUID_1, meta["object"])
+    tar = archive.get_session(dest, master, UUID_1, meta.obj)
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         names = t.getnames()
     assert UUID_1 + "/subagents/journal.jsonl" in names
@@ -306,7 +306,7 @@ def stored_names(pushed) -> list:
     master = keyring.fetch_master(home=pushed.home_a)
     dest = DirectoryDestination(pushed.root)
     meta = archive.load_index(dest, master).sessions[UUID_1]
-    tar = archive.get_session(dest, master, UUID_1, meta["object"])
+    tar = archive.get_session(dest, master, UUID_1, meta.obj)
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         return sorted(t.getnames())
 
@@ -392,7 +392,7 @@ def test_project_residue_follows_the_same_union_rule(pushed, tmp_path,
     dest = DirectoryDestination(pushed.root)
     index = archive.load_index(dest, master)
     cwd = sorted(index.projects)[0]
-    tar = archive.get_project(dest, master, cwd, index.projects[cwd]["object"])
+    tar = archive.get_project(dest, master, cwd, index.projects[cwd].obj)
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         names = sorted(t.getnames())
         notes = t.extractfile("memory/notes.md").read()
@@ -520,7 +520,9 @@ def test_a_main_size_the_stored_object_contradicts_falls_back_to_the_bytes(
     home_b = linked(tmp_path, "home_bigsize", ["one", "elsewhere", "three"],
                     pushed.home_a, pushed.dest_spec, "machine-b")
     dest, index = index_at(pushed)
-    index.sessions[UUID_1]["main_size"] = 10 ** 9
+    entry = index.sessions[UUID_1]
+    index.sessions[UUID_1] = dataclasses.replace(
+        entry, main=dataclasses.replace(entry.main, size=10 ** 9))
     archive.save_index(dest, keyring.fetch_master(home=pushed.home_a), index)
     _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
@@ -543,7 +545,7 @@ def test_an_index_entry_naming_no_object_skips_rather_than_overwrites(
                     pushed.dest_spec, "machine-b")
     key_before, blob_before, _ = stored_session(pushed)
     dest, index = index_at(pushed)
-    index.sessions[UUID_1].pop("object")
+    index.sessions[UUID_1] = dataclasses.replace(index.sessions[UUID_1], obj="")
     archive.save_index(dest, keyring.fetch_master(home=pushed.home_a), index)
     capsys.readouterr()
 

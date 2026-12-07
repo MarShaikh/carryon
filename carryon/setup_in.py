@@ -28,7 +28,8 @@ from __future__ import annotations
 import pathlib
 
 from . import fs, archive, config, rekey
-from .model import CATEGORIES, NAME_MAX
+from .manifest import Manifest
+from .model import NAME_MAX
 from .text import printable
 
 
@@ -264,7 +265,7 @@ def _tree_members(packed, staging) -> tuple:
     return files, refused
 
 
-def _setup_writes(manifest: dict, staging, home, declared,
+def _setup_writes(manifest: Manifest, staging, home, declared,
                   categories=None) -> tuple:
     """(writes, refused): (target, source) pairs mapping the stored Setup
     back onto $HOME, driven by the MANIFEST the capture engine wrote, plus
@@ -276,50 +277,15 @@ def _setup_writes(manifest: dict, staging, home, declared,
     missing a file.
 
     `categories` is `pull --category`'s slice of the Setup leg (ADR-0012 /
-    R6): every MANIFEST item carries the category it was captured under, and
-    an item whose category was not chosen is not part of this pull at all -
-    not validated, not refused, not written - the same silence push's capture
-    engine answers an unchosen category with. None means no flag was given
-    and is the pre-flag behaviour exactly, malformed category fields
-    included."""
+    R6): an item whose category was not chosen is not part of this pull at
+    all - not validated, not refused, not written. None means every
+    category."""
     writes, refused = [], []
-    agents = manifest.get("agents")
-    if not isinstance(agents, dict):
-        return writes, [("MANIFEST.json", "names no 'agents' object")]
-    for key, agent in sorted(agents.items()):
-        items = agent.get("items") if isinstance(agent, dict) else None
-        if not isinstance(items, list):
-            refused.append((printable(key), "declares no 'items' list"))
-            continue
-        for item in items:
-            if not isinstance(item, dict):
-                refused.append((printable(key),
-                                f"declares a malformed item: "
-                                f"{printable(repr(item))}"))
+    for key, agent in sorted(manifest.agents.items()):
+        for item in agent.items:
+            if categories is not None and item.category not in categories:
                 continue
-            if categories is not None:
-                # The field is validated before it is compared, because it
-                # comes off the stored MANIFEST - attacker-reachable like
-                # src and dst beside it - and `x not in categories` raises
-                # on an unhashable value, a raw TypeError out of a pull
-                # whose History half had already landed. A value that is
-                # not one of the category names is refused BY NAME rather
-                # than dropped: this function's own rule is that a skipped
-                # item comes back named, and a silently missing settings
-                # file is the exact outcome the refused list exists to
-                # prevent. Only a category that is real and simply not
-                # chosen is skipped silently - that is the filter working.
-                cat = item.get("category")
-                if not isinstance(cat, str) or cat not in CATEGORIES:
-                    refused.append((
-                        f"{printable(key)} category="
-                        f"{printable(repr(cat))}",
-                        "not a category carryon knows, so no --category "
-                        "set can honestly include or exclude it"))
-                    continue
-                if cat not in categories:
-                    continue
-            src, dst = item.get("src"), item.get("dst")
+            src, dst = item.src, item.dst
             # Both fields in the label, whichever one was refused: the pair is
             # the attempt, and half of it reads as an ordinary item.
             label = (f"{printable(key)} src={printable(repr(src))} "
@@ -337,7 +303,7 @@ def _setup_writes(manifest: dict, staging, home, declared,
                     (label, "src assembles into a path longer than this "
                             "machine's syscalls take"))
                 continue
-            if item.get("kind") in ("file", "json-strip"):
+            if item.kind in ("file", "json-strip"):
                 if packed.is_file():
                     writes.append((target, packed))
                 else:

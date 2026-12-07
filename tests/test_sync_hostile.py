@@ -34,6 +34,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, destinations, sync  # noqa: E402
+from carryon import manifest as mf  # noqa: E402
+from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
     SETUP_CATEGORIES, ListsOneExtraKey, archive_plaintext_containing,
@@ -219,11 +221,12 @@ def test_a_planted_directory_alone_can_kill_no_pull(tmp_path, paired, capsys):
     planted.mkdir(parents=True)
     (planted / "MANIFEST.json").write_text(NESTED)
 
-    out = pull_report(paired.home_b, capsys)
+    pull_report(paired.home_b, capsys)
 
+    # Not named either: a plaintext tree is not a Setup since ADR-0014, and the pull reads
+    # only sealed objects (test_sync_security's pre-sealing test says why).
     assert (paired.home_b / ".claude" / "settings.json").read_text() == \
         GOOD_SETTINGS, "an invented directory took the honest Setup down"
-    assert "planted" in out
 
 
 def test_a_machine_name_with_a_nul_is_skipped_not_fatal(paired, capsys,
@@ -232,12 +235,14 @@ def test_a_machine_name_with_a_nul_is_skipped_not_fatal(paired, capsys,
     not the rule the very next line enforces: it accepts a NUL, and the NUL
     reaches os.lstat as ValueError."""
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
-    evil = "carryon/setups/nul\x00name/MANIFEST.json"
+    evil = "carryon/setups/nul\x00name.tar.enc"
     monkeypatch.setattr(destinations, "from_spec",
                         lambda spec, home: ListsOneExtraKey(real, evil))
 
     out = pull_report(paired.home_b, capsys)
 
+    assert "'nul\\x00name': it holds a character this machine cannot write out" in out, \
+        "the name was not refused by name"
     assert "machine-a" in out, "the honest Setup was lost with the bad name"
     assert (paired.home_b / ".claude" / "settings.json").is_file()
 
@@ -247,12 +252,14 @@ def test_a_machine_name_too_long_to_be_a_directory_is_skipped_not_fatal(
     """The same shape one errno over: parse_key accepts any length, and the
     next line's read reaches a syscall that will not."""
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
-    evil = "carryon/setups/" + "z" * 400 + "/MANIFEST.json"
+    evil = "carryon/setups/" + "z" * 400 + ".tar.enc"
     monkeypatch.setattr(destinations, "from_spec",
                         lambda spec, home: ListsOneExtraKey(real, evil))
 
     out = pull_report(paired.home_b, capsys)
 
+    assert "that is longer than any filesystem holds" in out, \
+        "the name was not refused by name"
     assert "machine-a" in out
     assert (paired.home_b / ".claude" / "settings.json").is_file()
 
@@ -413,16 +420,17 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
     setups = paired.dest_root / "carryon" / "setups"
     os.rename(setups / "machine-a.tar.enc", setups / "MACHINE-A.tar.enc")
     dest = destinations.from_spec(paired.dest_spec, paired.home_b)
-    index = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
+    entry = SetupEntry("2026-01-01T00:00:00Z", "stamp")
+    index = archive.Index(setups={"machine-a": entry})
 
     catalogue, _refused = sync._setup_catalogue(dest, index)
 
-    assert catalogue["MACHINE-A"]["vouched"] is True
-    assert catalogue["MACHINE-A"]["index_name"] == "machine-a", \
-        "the fold vouched for the name without recording whose entry it used"
+    assert catalogue["MACHINE-A"] is entry, \
+        "the fold did not vouch for the name with the entry it matched"
 
 
-VOUCHING_INDEX = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
+VOUCHING_INDEX = archive.Index(setups={"machine-a": SetupEntry("2026-01-01T00:00:00Z",
+                                                                "stamp")})
 
 
 def test_an_exactly_named_setup_still_beats_a_case_variant_of_it():
@@ -465,7 +473,7 @@ def test_a_symlinked_directory_member_of_a_stored_tree_is_named(tmp_path,
     cfg = config.load(paired.home_b)
     declared = sync._declared_paths(
         sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(doc, staging, paired.home_b, declared)
+    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
 
     sources = [str(src) for _, src in writes]
     assert not any("id_ed25519" in s for s in sources), \

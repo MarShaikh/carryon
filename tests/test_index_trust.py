@@ -350,7 +350,8 @@ def test_an_index_entry_that_is_not_an_object_is_refused_by_name(tmp_path):
     sound = "d9b1d7db-4b3a-4b1e-9d3a-0f1e2d3c4b5a"
     seal_index(tmp_path, master,
                {"version": 1, "revision": 3,
-                "sessions": {UUID_A: ["tar"], sound: {"agent": "claude-code"}},
+                "sessions": {UUID_A: ["tar"], sound: {
+                    "agent": "claude-code", "object": "x", "tree_hash": "x"}},
                 "projects": {}, "setups": {}})
 
     index = archive.load_index(dest, master)

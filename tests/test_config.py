@@ -185,4 +185,4 @@ def test_handpicked_paths_feed_the_credential_scanner(tmp_path):
     entry = capture._capture_agent(cap, adapter, {CONFIG})
 
     assert cap.findings, "a credential in a handpicked path must be caught"
-    assert entry["items"], "the engine must have actually visited the path"
+    assert entry.items, "the engine must have actually visited the path"
