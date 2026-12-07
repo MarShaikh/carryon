@@ -345,13 +345,3 @@ def test_tree_hash_of_empty_trees_is_stable(tmp_path):
     assert empty == tars.tree_hash(tmp_path / "b")
     assert empty != tars.tree_hash(
         build_tree(tmp_path / "c", {"f": b""}))
-
-
-def test_needs_push_truth_table(dest):
-    index = archive.load_index(dest, MASTER)
-    assert archive.needs_push(index, UUID, "a" * 64) is True, \
-        "an unknown Session always needs a push"
-
-    index.sessions[UUID] = make_meta()  # tree_hash is 'a' * 64
-    assert archive.needs_push(index, UUID, "a" * 64) is False
-    assert archive.needs_push(index, UUID, "c" * 64) is True

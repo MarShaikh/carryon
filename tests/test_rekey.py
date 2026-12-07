@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import rekey  # noqa: E402
+from carryon import discovery, rekey  # noqa: E402
 
 FAKE_HOME = "/Users/someone"
 OTHER_HOME = "/home/elsewhere"
@@ -326,7 +326,7 @@ def test_utf8_bytes_are_rewritten():
     assert stats.replaced == 1
 
 
-# --- read_cwd ---------------------------------------------------------------
+# --- the recorded cwd (discovery.recorded_cwd) -------------------------------
 
 def test_read_cwd_returns_the_first_cwd_skipping_junk(tmp_path):
     p = tmp_path / "0000-fake-uuid.jsonl"
@@ -334,13 +334,13 @@ def test_read_cwd_returns_the_first_cwd_skipping_junk(tmp_path):
                  '{"type":"meta"}\n'
                  '{"cwd":"/Users/someone/proj"}\n'
                  '{"cwd":"/Users/someone/other"}\n')
-    assert rekey.read_cwd(p) == "/Users/someone/proj"
+    assert discovery.recorded_cwd(p) == "/Users/someone/proj"
 
 
 def test_read_cwd_is_none_when_no_line_has_one(tmp_path):
     p = tmp_path / "0000-fake-uuid.jsonl"
     p.write_text('{"type":"meta"}\n')
-    assert rekey.read_cwd(p) is None
+    assert discovery.recorded_cwd(p) is None
 
 
 # --- encode_project_dir -----------------------------------------------------
@@ -377,3 +377,18 @@ def test_encoding_collapses_and_cannot_be_decoded():
     names = {rekey.encode_project_dir(c) for c in
              ["/Users/x/a-b", "/Users/x/a_b", "/Users/x/a b"]}
     assert names == {"-Users-x-a-b"}
+
+
+def test_a_line_that_parses_but_is_too_deep_to_rewrite_passes_through():
+    """Since 3.12 json.loads has its own C limit, so a line can parse and
+    still be too deep for the rewrite's walk. rekeyed retries line by line:
+    that line passes through unchanged, and every other line is re-keyed."""
+    home = "/Users/someone"
+    depth = sys.getrecursionlimit() + 500
+    deep = "[" * depth + json.dumps(home + "/deep") + "]" * depth
+    data = (deep + "\n" + json.dumps({"cwd": home + "/p"}) + "\n").encode()
+
+    out = rekey.canonical("t.jsonl", data, home).decode().split("\n")
+
+    assert out[0] == deep
+    assert json.loads(out[1]) == {"cwd": "~/p"}

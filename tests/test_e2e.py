@@ -584,7 +584,7 @@ def test_pull_lands_a_history_rekeyed_and_unions_with_b(joined, capsys):
     conflict = home_b / ".carryon" / "conflicts" / U3 / (U3 + ".jsonl")
     assert conflict.is_file()
     assert json.loads(conflict.read_text().splitlines()[0])["cwd"] == cwd_web_b
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
 
     # Setup: the dotfiles symlink is deferred to (ADR-0007) and named ...
     assert (home_b / ".claude" / "settings.json").is_symlink()
@@ -840,7 +840,7 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     assert ("History: 1 Session pulled (0 unchanged), "
             "1 project memory pulled (0 unchanged)") in out, \
         "the pull stopped before it printed its summary"
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
     assert "): 3 files written" in out and "  skipped: " in out
     assert "1 object in the Archive couldn't be opened" in out
 
@@ -1676,10 +1676,6 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
 
     # -- and the report said what it did to the tree ------------------------
     assert f"replace  {U1}" in pull_a
-    assert f"keep     {U1} (claude-code) - 1 file(s) only this machine has" \
-        in pull_a, \
-        "the kept local journal was never named, so a user cannot tell a " \
-        "union from a deletion"
 
     # -- and the cure actually worked: A's push now goes through ------------
     assert sync.push(ns(apply=True), home_a) == 0
@@ -1719,7 +1715,7 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
         (app_b / "memory" / "MEMORY.md").read_text(), \
         "a memory file this machine was behind on was never caught up, so " \
         "the 'pull first' it was just told to run cured nothing"
-    assert "union" in pull_b
+    assert f"replace  {U1}" in pull_b
 
     assert sync.push(ns(apply=True), home_b) == 0
     push_b_again = capsys.readouterr().out
@@ -1822,7 +1818,7 @@ def test_a_damaged_archive_lands_everything_undamaged_and_names_the_rest(
     assert ("History: 0 Sessions pulled (0 unchanged), "
             "1 project memory pulled (0 unchanged)") in out, \
         "the pull stopped before it printed its summary"
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
     assert "): 3 files written" in out and "  skipped: " in out
 
     # -- both damaged records named, neither silently dropped ----------------

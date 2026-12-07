@@ -64,7 +64,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import capture, config, history, keyring, rekey, sync  # noqa: E402
+from carryon import capture, config, discovery, history, keyring, rekey, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
     archive_plaintext_containing, build_home_a, files_containing, link_home,
@@ -208,14 +208,13 @@ def _history_outcome(home, named):
     leaves the machine; the Archive it lands in is sealed under the very key
     at issue, so the bytes are checked before they are encrypted."""
     from carryon.adapters import ADAPTERS
-    found = history.discover(home, list(ADAPTERS.values()))
+    found = discovery.discover(home, list(ADAPTERS.values()))
     carried = []
-    for record in list(found.sessions) + list(found.residues):
-        try:
-            tar_bytes, _ = history.pack_session(record, home)
-        except history.MemberUnreadable:
+    for tree in found.trees:
+        members = history.members(tree, home)
+        if isinstance(members, str):
             continue
-        carried.append(tar_bytes)
+        carried.append(history.pack(members)[0])
     for rel in found.withheld:
         print(f"  -- ~/{rel}")
     return Outcome(carried=carried, named=named, code=0)
@@ -396,13 +395,13 @@ def test_an_ordinary_hard_link_inside_a_session_is_carried(tmp_path):
     os.link(twin / "twin.jsonl", member)
 
     from carryon.adapters import ADAPTERS
-    found = history.discover(home, list(ADAPTERS.values()))
-    session = next(s for s in found.sessions if s.uuid == UUID_A)
+    found = discovery.discover(home, list(ADAPTERS.values()))
+    session = next(s for s in found.of("sessions") if s.key == UUID_A)
 
     assert f"{UUID_A}/twin.jsonl" in session.files, \
         "an ordinary hard link between two of the user's own files was withheld"
     assert not found.withheld
-    tar_bytes, report = history.pack_session(session, home)
+    tar_bytes, _ = history.pack(history.members(session, home))
     assert b"ordinary" in tar_bytes
 
 
@@ -841,14 +840,12 @@ ALLOWED_READS = {
         "enforces read_carryable", ("open",)),
     ("crypto.py", "_run_bytes"): (
         "a temp file this process just wrote", ("read_bytes",)),
-    ("history.py", "_read_local"): (
+    ("history.py", "read_local"): (
         "the LOCAL file a write is compared against; nothing leaves - and it "
         "opens O_NOFOLLOW|O_NONBLOCK and requires S_ISREG, because a fifo "
         "there was a pull that hung for ever", ("open",)),
-    ("history.py", "read_recorded_cwd"): (
+    ("discovery.py", "recorded_cwd"): (
         "a Transcript already past the gate, read for its cwd", ("open",)),
-    ("rekey.py", "read_cwd"): (
-        "the same read one module down, standalone", ("open",)),
     ("setup_out.py", "_neutralise_staged_setup"): (
         "carryon's own staging tree, already captured through the gate",
         ("read_bytes",)),

@@ -868,7 +868,8 @@ def test_an_older_authentic_session_object_is_refused(tmp_path, capsys):
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    # 2, as for a replayed project memory: one rule for both (ADR-0012).
+    assert sync.pull(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     landed = (home_b / ".claude" / "projects"

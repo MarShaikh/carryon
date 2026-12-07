@@ -662,7 +662,7 @@ def test_a_named_pipe_where_a_member_lands_does_not_hang_the_pull(tmp_path):
         # arrangement this round exists to end. What is asserted is that it
         # ANSWERS - the failure here was never a wrong verdict, it was no
         # verdict, for ever.
-        history.member_verdict(fifo, b"incoming", home)
+        assert history.read_local(fifo) == "absent"
         assert fs.write_owned(fifo, b"incoming", home) is not None
     assert stat.S_ISFIFO(fifo.lstat().st_mode), \
         "the pipe was replaced rather than deferred to"

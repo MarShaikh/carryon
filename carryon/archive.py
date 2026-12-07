@@ -37,7 +37,8 @@ Catalogue: TypeAlias = Literal["sessions", "projects", "setups"]
 CATALOGUES: Final[tuple[Catalogue, ...]] = ("sessions", "projects", "setups")
 Entry: TypeAlias = dict[str, object]
 _ENTRY_STRINGS: Final[dict[Catalogue, tuple[str, ...]]] = {
-    "sessions": ("agent", "cwd", "main_path"), "projects": ("agent",), "setups": ()}
+    "sessions": ("agent", "cwd", "main_path", "main_sha256", "tree_hash"),
+    "projects": ("agent", "tree_hash"), "setups": ()}
 _RESTORE_EARLIER = ("It was sealed under this recovery key, so it was written by a machine "
                     "that holds it - restore an earlier copy of the Archive, or push from a "
                     "machine whose Index is intact.")
@@ -187,11 +188,6 @@ def save_index(dest: Destination, master_key: bytes, index: Index) -> None:
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     dest.write(INDEX_KEY, crypto.seal(raw, master_key, INDEX_LABEL))
     index.revision += 1
-
-
-def needs_push(index: Index, uuid: str, tree_hash: str) -> bool:
-    entry = index.sessions.get(uuid)
-    return entry is None or entry.get("tree_hash") != tree_hash
 
 
 # --- probing a Destination (ADR-0011) ----------------------------------------------------------

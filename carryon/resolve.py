@@ -25,10 +25,9 @@ from __future__ import annotations
 import os
 import pathlib
 
-from . import bases, config, fs, history, state
+from . import bases, config, discovery, fs, rekey, state
 from .text import printable
-from .session import _rel_to_home
-from .setup_out import _canon_home
+from .history import rel_to_home as _rel_to_home
 
 
 def _effective(cfg, home):
@@ -68,7 +67,7 @@ def _find(path, residues, sessions, home):
         if any(_identity(root / rel) == wanted for rel in session.files):
             raise SystemExit(
                 f"refusing to resolve {printable(str(target))}: it belongs to "
-                f"Session {printable(session.uuid)}, and only per-project "
+                f"Session {printable(session.key)}, and only per-project "
                 "memory can be resolved. A divergent Transcript stays filed "
                 "under ~/.carryon/conflicts/<uuid>/.")
     raise SystemExit(
@@ -87,8 +86,8 @@ def _plan(path, found, home, seen: state.State):
     falls back to re-canonicalising the filed file; if that comes out
     different, the next run just files a fresh conflict.
     """
-    residues = [r for r in found.residues if r.cwd]
-    residue, rel = _find(path, residues, found.sessions, home)
+    residues = [r for r in found.of("projects") if r.key]
+    residue, rel = _find(path, residues, found.of("sessions"), home)
     local = home / residue.project_dir / rel
     filed = _filed(home, residue, rel)
     state = fs.read_state_bytes(filed)
@@ -103,10 +102,10 @@ def _plan(path, found, home, seen: state.State):
                          f"~/{printable(_rel_to_home(local, home))}: the filed "
                          f"copy at {printable(str(filed))} will not read - "
                          f"{state.why}")
-    cwd = _canon_home(residue.cwd, home)
+    cwd = residue.key
     base = seen.filed.get(cwd, {}).get(rel)
     if base is None:
-        canon, _, _, _ = history.canonical_member(rel, state, home)
+        canon = rekey.canonical(rel, state, home)
         base = bases.digest(canon)
     return (local, filed,
             bases.project_conflict_dir(home, residue.project_dir),
@@ -129,7 +128,7 @@ def filed_memory(found, home) -> list:
     nobody has resolved yet. `carryon status` counts the same list, so the
     two can never disagree about what is waiting."""
     pending = []
-    for residue in (r for r in found.residues if r.cwd):
+    for residue in (r for r in found.of("projects") if r.key):
         for rel in residue.files:
             filed = _filed(home, residue, rel)
             if filed.is_file():
@@ -160,7 +159,7 @@ def run(args, home) -> int:
     if not cfg.destination:
         raise SystemExit(
             "no Destination configured - run `carryon init --dest SPEC` first")
-    found = history.discover(home, list(_effective(cfg, home).values()))
+    found = discovery.discover(home, list(_effective(cfg, home).values()))
     paths = getattr(args, "paths", None) or []
     if not paths:
         return _list(found, home)

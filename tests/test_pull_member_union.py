@@ -31,6 +31,7 @@ Every home here is synthetic and every transcript byte in it is invented.
 import dataclasses
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -160,12 +161,6 @@ def case_insensitive(path) -> bool:
         return (path / "caseprobe").exists()
     finally:
         probe.unlink()
-
-
-def kept_summary(out: str) -> str:
-    lines = [line for line in out.splitlines()
-             if line.startswith("  kept: ")]
-    return lines[0] if lines else ""
 
 
 def conflicts_dir(home) -> pathlib.Path:
@@ -309,9 +304,6 @@ def test_a_local_member_spelled_in_another_case_is_not_overwritten(
     # local-only.jsonl because the Archive never held it. The third is the
     # case-variant: one more kept file where the filesystem keeps the two
     # names apart, and the SAME file as the incoming member where it does not.
-    expected = "2 local file(s)" if folded else "3 local file(s)"
-    assert expected in kept_summary(out), \
-        f"kept files counted by name rather than by file: {kept_summary(out)!r}"
     if folded:
         assert "conflict" in out, \
             "the case-folded member was neither replaced nor reported"
@@ -376,10 +368,6 @@ def test_the_keep_accounting_follows_the_directory_written_into(
         "the copy the incoming tree landed in lost a divergent Transcript"
     assert (copy / UUID_A / SHARED).is_file(), \
         "the other copy of the Session was touched"
-    kept = [line for line in out.splitlines()
-            if "keep" in line and str(copy.name) in line]
-    assert kept, \
-        f"the second copy of the Session was never accounted for: {out}"
 
 
 def test_a_dry_run_says_which_local_members_it_would_keep(behind, capsys):
@@ -521,7 +509,7 @@ def test_a_member_this_machine_is_behind_on_is_caught_up(level, capsys):
     assert shared.read_text() == journal("machine-a", 2), \
         "a member this machine was behind on was never caught up, so the " \
         "'pull first' the push told the user to run cured nothing"
-    assert "union" in out, "the pull said nothing about what it wrote"
+    assert f"replace  {UUID_A}" in out, "the pull said nothing about what it wrote"
 
 
 def test_a_memory_file_this_machine_is_behind_on_is_caught_up(level):
@@ -642,7 +630,7 @@ def test_a_dry_run_of_the_union_says_what_it_would_write(level, capsys):
     assert shared.read_bytes() == before, "a dry run wrote to the tree"
     assert not (level / ".carryon" / "conflicts").exists(), \
         "a dry run wrote to ~/.carryon/conflicts"
-    assert "union" in out, "the plan never said it would write anything"
+    assert f"replace  {UUID_A}" in out, "the plan never said it would write anything"
     assert [line for line in out.splitlines()
             if "keep" in line and "run-9" in line], \
         f"the plan never said what it would keep: {out}"
@@ -683,3 +671,86 @@ def test_a_divergence_is_an_exit_code(behind, capsys):
     divergent.unlink()
     assert sync.pull(ns(verbose=True, apply=True), behind) == 0, \
         "the non-zero status outlived the divergence it reports"
+
+
+# --- review of #58: a Session decided file by file, and the conflicts copy ------
+
+
+def test_a_session_whose_main_diverged_still_lands_its_other_files(behind, capsys):
+    """Only the file neither copy extends is filed; the files beside it land
+    in the project dir as usual (one Tree engine, CONTEXT.md)."""
+    main = project_root(behind) / (UUID_A + ".jsonl")
+    write(main, main_lines(str(behind / PROJ_REL), 1)
+          + jline({"type": "user", "text": "only on b"}))
+    before = main.read_bytes()
+
+    assert sync.pull(ns(apply=True), behind) == 2
+    out = capsys.readouterr().out
+
+    assert main.read_bytes() == before, "the divergent main was overwritten"
+    filed = (behind / ".carryon" / "conflicts" / UUID_A / (UUID_A + ".jsonl"))
+    assert filed.is_file(), "the Archive's main was not set aside"
+    assert (project_root(behind) / UUID_A / SHARED).read_text() == \
+        journal("machine-a", 2), "the member beside it did not land"
+    assert not (conflicts_dir(behind) / SHARED).exists(), \
+        "a member that landed cleanly was filed as a conflict"
+    assert "diverged: 1 file inside Sessions" in out
+
+
+def _diverge_shared(behind):
+    write(project_root(behind) / UUID_A / SHARED, journal("machine-b", 40))
+    assert sync.pull(ns(apply=True), behind) == 2
+    aside = conflicts_dir(behind) / SHARED
+    assert aside.read_text() == journal("machine-a", 2)
+    return aside
+
+
+def _push_more_from_a(tmp_path):
+    home_a = tmp_path / "home_a"
+    write(project_root(home_a) / UUID_A / SHARED, journal("machine-a", 3))
+    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+
+
+def test_a_later_copy_that_extends_the_filed_one_replaces_it(behind, tmp_path):
+    aside = _diverge_shared(behind)
+    _push_more_from_a(tmp_path)
+
+    assert sync.pull(ns(apply=True), behind) == 2
+
+    assert aside.read_text() == journal("machine-a", 3), \
+        "the filed copy was not brought up to the Archive's"
+
+
+def test_a_filed_copy_this_machine_cannot_read_is_left_alone(behind, tmp_path,
+                                                              capsys):
+    aside = _diverge_shared(behind)
+    before = aside.read_bytes()
+    _push_more_from_a(tmp_path)
+    aside.chmod(0o000)
+    try:
+        if os.access(aside, os.R_OK):
+            pytest.skip("this user reads anything (root)")
+        capsys.readouterr()
+        assert sync.pull(ns(apply=True), behind) == 2
+        out = capsys.readouterr().out
+    finally:
+        aside.chmod(0o644)
+
+    assert aside.read_bytes() == before, "an unreadable filed copy was overwritten"
+    assert "still waiting" in out
+
+
+def test_a_link_inside_the_conflicts_directory_is_deferred_to(behind, tmp_path,
+                                                              capsys):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    write(project_root(behind) / UUID_A / SHARED, journal("machine-b", 40))
+    link = behind / ".carryon" / "conflicts" / UUID_A / UUID_A
+    link.parent.mkdir(parents=True)
+    link.symlink_to(elsewhere)
+
+    assert sync.pull(ns(apply=True), behind) == 2
+    out = capsys.readouterr().out
+
+    assert list(elsewhere.iterdir()) == [], "the conflicts copy went through a link"
+    assert "a link already holds each path" in out

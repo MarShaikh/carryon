@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pathlib
 
-from . import fs, archive, config, history, rekey
+from . import fs, archive, config, rekey
 from .model import CATEGORIES, NAME_MAX
 from .text import printable
 
@@ -510,7 +510,7 @@ def _restore_setup_item(target, source_path, backup_path, home, maps,
         # read_bytes rather than the content gate: this reads the staging
         # tree carryon just materialised from the Destination, which is an
         # Archive's bytes on their way IN, not a user's file on its way out.
-        data, stats, is_utf8 = history.rekeyed(
+        data, stats, is_utf8 = rekey.rekeyed(
             source_path.read_bytes(),
             lambda t: rekey.expand_text(t, home, maps))
     except OSError as exc:

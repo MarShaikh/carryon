@@ -457,15 +457,15 @@ def test_a_memory_file_written_mid_push_cannot_wedge_the_project(
     hold, and the binding check then refused that project on both legs for
     good."""
     from carryon import history
-    pack = history.pack_session
+    pack = history.pack
 
-    def racing_pack(residue, home):
-        (memory(home) / "notes.md").write_text("written mid-push\n")
-        return pack(residue, home)
+    def racing_pack(found):
+        (memory(pair.home_a) / "notes.md").write_text("written mid-push\n")
+        return pack(found)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    monkeypatch.setattr(history, "pack_session", racing_pack)
+    monkeypatch.setattr(history, "pack", racing_pack)
     assert sync.push(ns(apply=True), pair.home_a) == 0
-    monkeypatch.setattr(history, "pack_session", pack)
+    monkeypatch.setattr(history, "pack", pack)
 
     capsys.readouterr()
     assert sync.push(ns(apply=True), pair.home_a) == 0
@@ -554,3 +554,57 @@ def test_resolving_two_files_in_one_run_records_both_bases(pair, capsys):
         "a resolved file's Base was not recorded"
     assert cwd not in after.filed, "the resolved files are still recorded as filed"
     assert not filed_copy(pair.home_b, "memory/todo.md").exists()
+
+
+# --- review of #58: what is filed, and where a --map lands ---------------------
+
+
+def filed_of(home, p) -> dict:
+    state = json.loads((home / ".carryon" / "state.json").read_text())
+    projects = state.get("filed_bases", {}).get(p.dest_spec, {})
+    (only,) = projects.values() if projects else ({},)
+    return only
+
+
+def test_a_newer_copy_that_does_not_extend_the_filed_one_is_not_recorded_as_filed(
+        diverged, capsys):
+    """resolve takes the filed digest for the Base. Recording v2 while v1
+    stayed on disk let a merge of v1 promote v2's digest, and the next push
+    overwrote v2 in the Archive without a word."""
+    v1 = "alpha\nFROM A\ngamma\n"
+    assert filed_copy(diverged.home_b).read_text() == v1
+    assert filed_of(diverged.home_b, diverged)["memory/notes.md"] == sha(v1)
+
+    v2 = "alpha\nFROM A, AGAIN\ngamma\n"           # does not extend v1
+    (memory(diverged.home_a) / "notes.md").write_text(v2)
+    assert sync.push(ns(apply=True), diverged.home_a) == 0
+    capsys.readouterr()
+    assert sync.pull(ns(apply=True), diverged.home_b) == 2
+    out = capsys.readouterr().out
+
+    assert filed_copy(diverged.home_b).read_text() == v1, "the filed copy was replaced"
+    assert filed_of(diverged.home_b, diverged)["memory/notes.md"] == sha(v1)
+    assert "still waiting" in out, "the copy that was not filed went unnamed"
+
+    # The user merges what is on disk and resolves: the push must not lay
+    # that merge over v2, which nobody has seen.
+    local = memory(diverged.home_b) / "notes.md"
+    local.write_text("alpha\nFROM A\nFROM B\ngamma\n")
+    assert resolve.run(ns(paths=[str(local)], apply=True), diverged.home_b) == 0
+    capsys.readouterr()
+    assert sync.push(ns(apply=True), diverged.home_b) == 0
+    assert SKIP in capsys.readouterr().out
+    assert stored_memory(diverged)["memory/notes.md"] == v2
+
+
+def test_a_map_lands_memory_where_it_points_even_when_the_old_copy_is_current(pair):
+    """A copy elsewhere is not the copy being written into: an up-to-date
+    copy at the unmapped directory used to count the mapped one unchanged."""
+    old = str(pair.home_b / PROJ)
+    new = str(pair.home_b / "code" / "moved")
+    moved = (pair.home_b / ".claude" / "projects" / rekey.encode_project_dir(new)
+             / "memory" / "notes.md")
+
+    assert sync.pull(ns(apply=True, map=[f"{old}={new}"]), pair.home_b) == 0
+
+    assert moved.read_text() == NOTES

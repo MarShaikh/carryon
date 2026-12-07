@@ -64,7 +64,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations,  # noqa: E402
-                     history, keyring, rekey, status, sync)
+                     discovery, keyring, rekey, status, sync)
 from carryon.model import Config, parse_config  # noqa: E402
 
 # A lone surrogate: legal JSON, legal in a Python str, six ASCII characters on
@@ -672,13 +672,13 @@ def test_a_transcript_line_nested_past_the_limit_is_carried_not_raised():
 
 
 def test_a_cwd_read_past_a_line_nested_past_the_limit(tmp_path):
-    """The same guard in the reader beside it. rekey.read_cwd skips a line
+    """The same guard in the reader beside it. discovery.recorded_cwd skips a line
     that will not parse and takes the cwd from the next one that has it - for
     every failure except the one that costs 200 KB of '[' to write."""
     path = tmp_path / "rollout.jsonl"
     path.write_text("[" * 200000 + "\n" + jline({"cwd": "/Users/x/proj"}))
 
-    assert rekey.read_cwd(path) == "/Users/x/proj", \
+    assert discovery.recorded_cwd(path) == "/Users/x/proj", \
         "a line nested past the limit ended the read rather than being skipped"
 
 
@@ -985,16 +985,16 @@ def test_a_project_whose_cwd_cannot_key_the_archive_is_named_not_carried():
     what is being pinned is that discovery asks the question of a residue at
     all.
     """
-    residue = history.ProjectResidue(
-        "claude-code", "/home/u/caf" + LONE_SURROGATE,
-        ".claude/projects/-home-u-caf", ("memory/MEMORY.md",))
+    cwd = "/home/u/caf" + LONE_SURROGATE
+    tree = discovery.Tree("projects", cwd, "claude-code",
+                          ".claude/projects/-home-u-caf", cwd,
+                          ("memory/MEMORY.md",))
 
-    sessions, residues, unnamable = history._named_for_the_archive([],
-                                                                   [residue])
+    unnamable = discovery._unnamable(tree)
 
-    assert sessions == [] and residues == [], \
+    assert unnamable is not None, \
         "a cwd carryon cannot key an object by was carried anyway"
-    assert len(unnamable) == 1 and ".claude/projects" in unnamable[0][0], \
+    assert ".claude/projects" in unnamable[0], \
         "the project that was not carried went unnamed"
 
 

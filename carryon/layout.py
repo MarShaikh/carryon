@@ -21,7 +21,7 @@ routine. It is asked of capture.would_decline rather than answered here, so
 doctor cannot describe a Setup different from the one push produces.
 
 The third question is the one this walk was missing, and it is the same rule
-capture.tree_files and history._listing already spell for theirs: $HOME is
+capture.tree_files and discovery._Walk already spell for theirs: $HOME is
 input. A mode-000 agent directory needs no attacker - a backup restored with
 the wrong owner, or an agent that once ran under sudo, produces one - and it
 used to come out of `doctor` as a PermissionError from inside iterdir, before
