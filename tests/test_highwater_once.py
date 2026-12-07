@@ -38,7 +38,7 @@ from tests.hostile_archive import (  # noqa: E402,F401
 # The line _no_state prints. Matched on its distinctive middle rather than the
 # whole sentence, so a reworded warning stays counted and a deleted one does
 # not.
-WARNING = "carryon would not read"
+WARNING = "warning: cannot read"
 
 # Valid JSON structure, invalid UTF-8 inside it: a truncated write, a synced
 # folder's byte-mangled copy. Ordinary, and unreadable.

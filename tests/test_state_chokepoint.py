@@ -522,7 +522,7 @@ def test_the_gate_reads_only_an_ordinary_file(tmp_path):
         data, why = config.read_carryable(fifo, home)
 
     assert data is None
-    assert "ordinary file" in why
+    assert "regular file" in why
 
 
 # --- a walk that could not look is not a walk that found nothing -------------

@@ -89,7 +89,7 @@ def test_capture_refuses_a_link_into_state_inside_a_declared_tree(tmp_path,
     assert ".claude/commands" in report, "the offending item is not named"
     assert ".claude/commands/notes.md" in report, \
         "the path inside it that reads state is not named"
-    assert "carryon's own state" in report, "the refusal does not say why"
+    assert "~/.carryon" in report, "the refusal does not say why"
 
 
 def test_capture_refuses_when_the_declared_item_itself_resolves_into_state(

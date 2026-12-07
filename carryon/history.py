@@ -87,20 +87,17 @@ def verify(entry: HistoryEntry, found: Members) -> str | None:
     if entry.main is not None and entry.main.path and entry.main.sha256:
         return _verify_main(entry.main.path, entry.main.sha256, found)
     if not entry.tree_hash:
-        return "the Index records no hash for it, so nothing says this object is the current one"
+        return "Index entry has no hash to verify this object against"
     return None if tree_hash(found) == entry.tree_hash else (
-        "the stored tree is not the version the Index records - an older copy, served back in "
-        "place of the current one")
+        "stored object does not match the hash in the Index")
 
 
 def _verify_main(main: str, sha: str, found: Members) -> str | None:
     data = found.get(main)
     if data is None:
-        return (f"the stored tree holds no {main!r}, which the Index names as its main "
-                "Transcript - the Destination served some other tree")
+        return f"stored Session is missing main Transcript {main!r}"
     return None if digest(data) == sha else (
-        "the stored tree's main Transcript is not the one the Index records - an older copy, "
-        "served back in place of the current one")
+        "stored Session's main Transcript does not match the Index")
 
 
 def verdict(local: Local, incoming: bytes, base: str | None) -> Verdict:
@@ -229,8 +226,7 @@ def _write(member: str, data: bytes, raw: bytes, at: Landing) -> str | None:
     if raw:  # a local copy this one does not extend: keep it recoverable first
         why = _backup(raw, target, at)
         if why is not None:
-            return (f"{why}. Nothing was replaced - a pull writes over a changed file only "
-                    "where the copy it makes first is recoverable")
+            return f"could not back up existing file ({why}); left unchanged"
     return fs.write_owned(target, rekey.expanded(member, data, at.home, at.maps), at.home)
 
 
@@ -294,8 +290,7 @@ def _refuse_names(names: Iterable[str], root: Path, home: Path, *, into_state: b
     for member in names:
         why = tars.member_refusal(member)
         if why is None and not into_state and config.spells_state(root / member, home):
-            why = ("it lands in carryon's own state (~/.carryon), where the master key and the "
-                   "config naming the Destination live - a restored History never writes there")
+            why = "path points into ~/.carryon"
         if why is not None:
             raise SystemExit(f"refusing tar member {member!r}: {why}")
 

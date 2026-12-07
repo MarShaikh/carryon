@@ -373,9 +373,9 @@ def test_verify_checks_a_session_by_its_main_transcript():
                          tree_hash="not what was packed - 0.2.x read twice",
                          main=Main("main.jsonl", history.digest(main), len(main)))
     assert history.verify(entry, found) is None
-    assert "Index records" in (history.verify(
+    assert "does not match the Index" in (history.verify(
         entry, {**found, "main.jsonl": b'{"n":0}\n'}) or "")
-    assert "holds no" in (history.verify(entry, {"sub/j.jsonl": b"x\n"}) or "")
+    assert "missing main Transcript" in (history.verify(entry, {"sub/j.jsonl": b"x\n"}) or "")
 
 
 def project(tree_hash: str) -> HistoryEntry:

@@ -297,7 +297,7 @@ def test_a_join_whose_blob_the_filesystem_keeps_says_the_code_is_still_live(
 
     assert keyring.fetch_master(home=home_b) == \
         keyring.fetch_master(home=home_a), "the join itself must still land"
-    assert "STILL LIVE" in out, \
+    assert "remains usable until it expires" in out, \
         f"the blob outlived its delete and the run said nothing:\n{out}"
 
 

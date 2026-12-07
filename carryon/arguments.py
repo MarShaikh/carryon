@@ -7,8 +7,7 @@ guards that are themselves correct: `cmd_capture` called
 a symlink - so `fs.write_owned`, the one function in carryon that puts
 content at a path carryon does not own, was handed a path that was no longer
 the one the user typed. It asked its ownership question about the link's
-TARGET and answered correctly about the wrong path, which is round seven's
-lesson arriving in the one place round seven did not look.
+TARGET and answered correctly about the wrong path.
 
 So every path-valued argument is parsed by a `PathArg` and no subcommand
 normalises anything for itself. What that function does, in order, is the
@@ -83,12 +82,9 @@ def spelling(value: str, flag: str) -> str:
     ValueError from a syscall several commands later, with nothing to connect it to the argument.
     """
     if not value.strip():
-        _refuse(flag, value, "an empty argument names nothing. Leave the flag out, or give it a "
-                             "value")
+        _refuse(flag, value, "empty value; omit the flag or pass a value")
     if "\x00" in value:
-        _refuse(flag, value, "a NUL cannot be part of a name, and no filesystem will take one. "
-                             "Python answers it with a ValueError whose text is not even the "
-                             "same on two interpreters, so carryon says it here instead")
+        _refuse(flag, value, "contains a NUL byte, which paths cannot contain")
     return value
 
 
@@ -107,8 +103,7 @@ def expanded(text: str, flag: str, home: Path) -> Path:
         # expand to somewhere outside the home it names.
         return home / text[2:].lstrip("/")
     if text.startswith("~"):
-        _refuse(flag, text, "carryon expands '~' against this machine's home and knows no other "
-                            "one; spell the path out")
+        _refuse(flag, text, "only '~' for your own home is expanded; pass the full path instead")
     return Path(text)
 
 
@@ -121,8 +116,8 @@ def _absolute(path: Path, flag: str) -> Path:
     try:
         return Path.cwd() / path
     except OSError as exc:
-        _refuse(flag, path, "that is a relative path and this machine will not say where it is "
-                            f"standing ({exc.strerror or exc})")
+        _refuse(flag, path, "relative path and cannot determine current working directory "
+                            f"({exc.strerror or exc})")
 
 
 def shape(path: Path, *, follow: bool) -> tuple[Shape, str]:
@@ -139,7 +134,7 @@ def shape(path: Path, *, follow: bool) -> tuple[Shape, str]:
         if isinstance(exc, OSError) and exc.errno in {errno.ENOENT, errno.ENOTDIR}:
             return "absent", ""
         why = exc.strerror if isinstance(exc, OSError) else None
-        return "unanswered", f"this machine would not look at it ({why or exc})"
+        return "unanswered", f"cannot inspect path ({why or exc})"
     kind: Shape = ("dir" if stat.S_ISDIR(info.st_mode) else
                    "file" if stat.S_ISREG(info.st_mode) else "other")
     return kind, ""
@@ -153,12 +148,10 @@ def named_path(value: str, flag: str, want: Want, home: Path) -> Path:
         kind, why = shape(path, follow=True)
         if kind != "file":
             _refuse(flag, path, "no such file" if kind == "absent" else why or
-                    "that is not an ordinary file, and carryon reads one of those")
+                    "not a regular file")
         return path
     if path.name in {"", ".."}:
-        _refuse(flag, path, "that has no last component of its own - a path ending at the "
-                            "filesystem root or at '..' leaves carryon nothing to name, and what "
-                            "it writes is named after one")
+        _refuse(flag, path, "must name a file or directory, not '/' or '..'")
     _parent(path, flag, home)
     why = _leaf_refusal(shape(path, follow=False)[0], want)
     if why is not None:
@@ -170,13 +163,10 @@ def _parent(path: Path, flag: str, home: Path) -> None:
     """The directory a written path lands in: there, a directory, and nobody else's."""
     kind, why = shape(path.parent, follow=True)
     if kind == "absent":
-        _refuse(flag, path, f"the directory {printable(str(path.parent))} does not exist. "
-                            "carryon makes the last component of a path it is given, never the "
-                            "ones above it - a mistyped directory should be a sentence rather "
-                            "than a tree of new directories")
+        _refuse(flag, path, f"parent directory {printable(str(path.parent))} does not exist; "
+                            "create it first or check the path")
     if kind != "dir":
-        _refuse(flag, path, why or "something that is not a directory stands at "
-                                   f"{printable(str(path.parent))}")
+        _refuse(flag, path, why or f"{printable(str(path.parent))} is not a directory")
     owner = fs.held_by(path, home)
     if owner is not None:
         _refuse(flag, path, fs.refusal(owner))
@@ -184,13 +174,11 @@ def _parent(path: Path, flag: str, home: Path) -> None:
 
 def _leaf_refusal(kind: Shape, want: Want) -> str | None:
     if want == "dir to make" and kind not in {"absent", "dir"}:
-        return ("something that is not a directory stands there, and this argument names a "
-                "directory carryon writes a Setup into")
+        return "exists and is not a directory"
     if want == "file to make" and kind == "dir":
-        return "a directory stands there, and this argument names a file"
+        return "is a directory; expected a file path"
     if want == "new file" and kind != "absent":
-        return ("that exists already, and carryon will not write over it - remove it, or name "
-                "another with --out")
+        return "already exists; remove it or pass another path with --out"
     return None
 
 

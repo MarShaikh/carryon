@@ -58,10 +58,8 @@ def _fallback_path(home: Path) -> Path:
 def _corrupt(path: Path | None = None) -> str:
     where = f" at {path}" if path is not None else ""
     entry = "that file" if path is not None else f"the keychain entry (service {SERVICE!r})"
-    return (f"the stored master key{where} is not the hex carryon wrote there - a truncated "
-            "write or a synced folder's conflict copy is the usual cause. Put that file back, "
-            "or pair this machine again from one that still holds the key, or remove "
-            f"{entry} and run `carryon init --recover` with your recovery key.")
+    return (f"the stored master key{where} is corrupt. Restore it from backup, re-pair from "
+            f"another machine, or remove {entry} and run `carryon init --recover`.")
 
 
 def _decode(text: str, path: Path | None = None) -> bytes:
@@ -168,9 +166,8 @@ def _from_file(path: Path) -> bytes | None:
         return None
     if isinstance(state, fs.Refused):
         raise SystemExit(
-            f"could not read the master key at {path} - {state.why}. This machine may still "
-            "hold the key, so fix that file rather than pairing again or re-running `carryon "
-            "init`, which would mint a new key and leave the Archive's History unopenable.")
+            f"could not read the master key at {path} ({state.why}). Fix the file rather than "
+            "re-running `carryon init`, which would create a different key.")
     try:
         return _decode(state.decode("utf-8"), path)
     except UnicodeDecodeError:

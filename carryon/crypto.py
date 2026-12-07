@@ -203,14 +203,11 @@ def unseal(blob: bytes, master_key: bytes, label: str) -> bytes:
     the attacker chose part of.
     """
     if len(blob) < MAC_BYTES:
-        raise CryptoError(
-            f"the stored object for {label!r} is too short to be a carryon "
-            "object - it carries no authentication tag at all")
+        raise CryptoError(f"stored object for {label!r} is truncated or corrupt")
     tag, ciphertext = blob[:MAC_BYTES], blob[MAC_BYTES:]
     if not hmac_mod.compare_digest(tag, _tag(master_key, label, ciphertext)):
         raise CryptoError(
-            f"the stored object for {label!r} does not authenticate: it was "
-            "modified, or served in place of another object")
+            f"stored object for {label!r} failed integrity check (modified or swapped)")
     return _run_bytes("decrypt", ciphertext, _master_pass(master_key),
                       BLOB_ITERATIONS)
 

@@ -41,20 +41,15 @@ def map_refusal(pairs: Sequence[str] | None) -> str | None:
     if not chains:
         return None
     first, new, old = chains[0]
-    return (f"--map: {first!r} maps onto {new!r}, which {old!r} then rewrites again. Each pair "
-            "is applied to what the pair before it produced, so a chain moves paths somewhere "
-            "neither pair names and a swap cancels itself out. Do it in one pass, or in two "
-            "pulls.")
+    return (f"--map: {first!r} -> {new!r} overlaps with {old!r}; chained or cyclic maps are "
+            "not allowed. Combine them into a single rule or run separate pulls.")
 
 
 def _side_refusal(raw: str, old: str, new: str) -> str | None:
     for side, value in (("OLD", old), ("NEW", new)):
         if not pathlib.Path(value).is_absolute() or not value.strip("/"):
-            return (f"--map {raw!r}: {side} is not an absolute path naming a directory. A --map "
-                    "moves a path the Archive recorded outside $HOME to where it lives here, and "
-                    "the match is a plain substring over every value in every Transcript - so "
-                    "anything shorter than a path rewrites prose, and '/' is inside every path "
-                    "there is. Nothing expands a '~' here either; spell the directory out.")
+            return (f"--map {raw!r}: {side} must be an absolute path other than '/' "
+                    "(do not use '~')")
     return None
 
 

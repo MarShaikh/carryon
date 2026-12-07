@@ -38,10 +38,8 @@ def _directory(text: str, spec: str, home: Path) -> DirectoryDestination:
         home if text == "~" else Path(text))
     if not root.is_absolute():
         raise SystemExit(
-            f"cannot understand Destination spec {spec!r}: a directory Destination names one "
-            "place, and that is a relative path - it means whatever directory the command is "
-            "run in, so the Archive would follow you between projects. Give an absolute path "
-            "('/...'), or one under this machine's home ('~/...').")
+            f"invalid Destination {spec!r}: directory paths must be absolute ('/...' or '~/...'), "
+            "not relative.")
     return DirectoryDestination(root)
 
 
@@ -59,7 +57,7 @@ def from_spec(spec: str, home: Path | str | None = None) -> Destination:
         return GitDestination(spec.removeprefix("git:"), home=home)
     if spec.startswith(("/", "~/")) or spec == "~":
         return _directory(spec, spec, home)
-    raise SystemExit(f"cannot understand Destination spec {spec!r}: expected {SPEC_FORMS}")
+    raise SystemExit(f"invalid Destination {spec!r}: expected {SPEC_FORMS}")
 
 
 def probe_skipped(dest: Destination) -> str | None:

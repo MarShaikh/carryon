@@ -81,31 +81,25 @@ def create_remote(name: str, rclone_type: str, pairs: Sequence[tuple[str, str]])
     """
     if name.startswith("-") or rclone_type.startswith("-"):
         raise SystemExit(
-            f"remote name {printable(name)!r}: a name starting with '-' "
-            "would reach rclone as a flag, and the argv here is fixed on "
-            "purpose. Pick another name.")
+            f"remote name {printable(name)!r} cannot start with '-'. Choose another name.")
     if any("\x00" in part for pair in pairs for part in pair) \
             or "\x00" in name or "\x00" in rclone_type:
         # Named by position, never by value: one of these parts is a secret,
-        # and a refusal that echoes it has published it. subprocess would
-        # answer the NUL with a ValueError whose text differs between the
-        # two interpreters carryon must pass (cli.py's door says the same).
+        # and a refusal that echoes it has published it.
         raise SystemExit(
-            "one of the values for the remote holds a NUL, which no config "
-            "and no argv will take - run init again and retype it")
+            "one of the remote values contains a NUL byte; run `carryon init` again and "
+            "re-enter it.")
     if name in existing_remotes():
         raise SystemExit(
-            f"rclone already has a remote named {printable(name)!r} - "
-            "carryon creates a Remote and never rewrites one. Pick another "
-            "name, or point --dest at the existing one: "
-            f"rclone:{printable(name)}:BUCKET")
+            f"rclone remote {printable(name)!r} already exists. Choose another name, or use "
+            f"`--dest rclone:{printable(name)}:BUCKET`.")
     args = ["config", "create", name, rclone_type]
     args += [f"{key}={value}" for key, value in pairs]
     args += ["--non-interactive"]
     result = _run(*args)
     if result.returncode != 0:
         raise SystemExit(
-            f"rclone would not create the remote {printable(name)!r}:\n"
+            f"rclone could not create remote {printable(name)!r}:\n"
             + (_tail(result.stderr) or f"exit {result.returncode}")
             + "\nNothing was set up on this machine.")
 
@@ -124,9 +118,9 @@ def make_place(target: str, flags: Sequence[str] = ()) -> str | None:
     the check back on.
     """
     if target.startswith("-"):
-        return f"{printable(target)!r} would reach rclone as a flag"
+        return f"{printable(target)!r} cannot start with '-'"
     if "\x00" in target:
-        return "the name holds a NUL, which no argv will take"
+        return "name contains a NUL byte"
     result = _run("mkdir", target, *flags)
     if result.returncode != 0:
         return (_tail(result.stderr)

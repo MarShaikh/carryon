@@ -136,10 +136,10 @@ def sync(args: argparse.Namespace, home: Path) -> int:
     pulled = run(argparse.Namespace(apply=apply, category=category, map=[], force=False,
                                     verbose=verbose, in_sync=True), home)
     if not apply:
-        print("\nsync dry run: the real pull lands first and can replace Setup files, so the "
-              "real push may differ from the plan below.\n" if moves_setup else
-              "\nsync dry run: the real pull lands first, so the real push can only carry more "
-              "than the plan below.\n")
+        print("\nsync dry run: pull runs first and may replace Setup files, so the real push "
+              "may differ from the plan below.\n" if moves_setup else
+              "\nsync dry run: pull runs first, so the real push may carry more than the plan "
+              "below.\n")
     pushed = push.run(argparse.Namespace(apply=apply, category=category, agent=None,
                                          verbose=verbose, in_sync=True), home)
     return max(pulled, pushed)

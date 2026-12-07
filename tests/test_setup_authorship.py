@@ -213,7 +213,7 @@ def test_a_stored_manifest_shape_carryon_never_writes_refuses_a_partial_push(
     with pytest.raises(SystemExit) as exc:
         push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
-    assert "MANIFEST.json is not one carryon wrote" in str(exc.value)
+    assert "invalid MANIFEST.json" in str(exc.value)
     assert "Push the whole Setup" in str(exc.value)
     assert stored_object(paired.dest_root, "machine-a").read_bytes() == before
 

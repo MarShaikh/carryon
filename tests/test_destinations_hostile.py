@@ -1,11 +1,9 @@
 """What a Destination offers that is not a symlink, and what carryon says
 about it.
 
-The previous round closed the read-through: carryon follows no symlink it
-finds on a Destination. What it put in place of the read is a line in the pull
-report, and ADR-0009 makes that line the safety property - "refused by name"
-is the whole promise. So the line itself is now attacker-reachable surface,
-and this module attacks it from four directions.
+carryon follows no symlink it finds on a Destination; instead it reports the
+refusal by name (ADR-0009). The report line itself is attacker-reachable
+surface, and this module tests it from four directions.
 
 The name is the attacker's string. A filename may hold newlines and control
 characters, so an object called "x\\n  Setup: 6 file(s) written" writes its own
@@ -290,7 +288,7 @@ def test_a_directory_standing_where_an_object_belongs_is_reported(tmp_path,
 
     assert "index.enc" in out, \
         "a directory planted at an object's key said nothing"
-    assert "ordinary file" in out, \
+    assert "regular file" in out, \
         "it is refused for the same reason a fifo is, and should say so"
 
 

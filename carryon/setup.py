@@ -85,7 +85,7 @@ def tree_files(root: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
     try:
         listed = sorted(root.rglob("*"))
     except OSError as exc:
-        return [], [(root, f"this machine would not list it ({fs.why_failed(exc)})")]
+        return [], [(root, f"cannot list directory ({fs.why_failed(exc)})")]
     for path in listed:
         if ".git" in path.parts:
             continue
@@ -95,9 +95,9 @@ def tree_files(root: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
         elif isinstance(kind, fs.Refused):
             skipped.append((path, kind.why))
         elif kind == "other":
-            skipped.append((path, "not an ordinary file - a socket, a device or a named pipe"))
+            skipped.append((path, "not a regular file"))
         elif kind == "absent":
-            skipped.append((path, "a link whose target is not there"))
+            skipped.append((path, "broken symlink"))
     return files, skipped
 
 
@@ -135,7 +135,7 @@ class _Walk:
     def read(self, path: Path, label: str) -> bytes | None:
         data, why = config.read_carryable(path, self.home, self.identities)
         if data is None:
-            self.skip(label, why or "it will not read")
+            self.skip(label, why or "cannot read")
         return data
 
     def keep(self, rel: str, data: bytes, label: str, source: Path) -> None:
@@ -165,8 +165,8 @@ def _json_object(data: bytes) -> dict[str, object] | str:
     try:
         loaded: object = json.loads(data.decode())
     except (ValueError, RecursionError) as exc:
-        return f"it is not the JSON this item strips keys from ({exc})"
-    return {**loaded} if isinstance(loaded, dict) else "it holds no JSON object"
+        return f"invalid JSON ({exc})"
+    return {**loaded} if isinstance(loaded, dict) else "expected a JSON object"
 
 
 def _file(w: _Walk, item: File | JsonStrip, src: Path) -> mf.Record | None:
@@ -205,7 +205,7 @@ def _skill_entries(w: _Walk, item: Skills, src: Path) -> tuple[list[Path], list[
     try:
         listed = sorted(src.iterdir(), key=lambda p: p.name)
     except OSError as exc:
-        w.skip(item.src, f"this machine would not list it ({fs.why_failed(exc)})")
+        w.skip(item.src, f"cannot list directory ({fs.why_failed(exc)})")
         return [], [], {}
     for path in listed:
         try:
@@ -216,7 +216,7 @@ def _skill_entries(w: _Walk, item: Skills, src: Path) -> tuple[list[Path], list[
             else:
                 external[path.name] = str(path.resolve())
         except (OSError, RuntimeError, ValueError) as exc:
-            w.skip(w.named(path), f"this machine would not look at it ({exc})")
+            w.skip(w.named(path), f"cannot inspect ({exc})")
     return owned, linked, external
 
 
@@ -227,7 +227,7 @@ def _skills(w: _Walk, item: Skills, src: Path) -> mf.Record:
     w.say(f"      {item.src:<46} {len(owned):>3} carried, {len(linked)} re-resolvable, "
           f"{len(external)} external")
     for path in owned:
-        w.say(f"        + {path.name}  (no upstream - lost if not carried)")
+        w.say(f"        + {path.name}  (local only)")
         _ = w.tree(path, f"{item.dst}/{path.name}")
     for name, target in external.items():
         w.say(f"        ~ {name}  managed elsewhere: {target}")
@@ -261,7 +261,7 @@ def _agent(w: _Walk, adapter: Adapter, categories: Collection[str]) -> mf.Agent:
         elif isinstance(item, Tree) and tree_files(src) == ([], []):
             absent.append(f"{item.src} (empty)")
         elif (record := _carry(w, item, src)) is None:
-            absent.append(f"{item.src} (this machine would not hand it over)")
+            absent.append(f"{item.src} (unreadable)")
         else:
             items.append(record)
     if not items:

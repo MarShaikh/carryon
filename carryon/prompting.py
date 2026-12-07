@@ -24,8 +24,7 @@ import getpass
 import sys
 from collections.abc import Callable, Sequence
 
-_CANCELLED = ("cancelled - the input ended mid-question, and nothing was "
-              "set up or written")
+_CANCELLED = "cancelled; nothing was written"
 
 
 def available() -> bool:
@@ -83,8 +82,7 @@ def ask(question: str, default: str | None = None) -> str:
             # not part of any name, a terminal can produce one (Ctrl-@),
             # and stored now it is a ValueError out of a later command with
             # nothing connecting it to the answer that caused it.
-            print("a NUL cannot be part of a name, and no filesystem will "
-                  "take one - try again")
+            print("value cannot contain a NUL byte - try again")
             continue
         if answer:
             return answer
@@ -133,8 +131,7 @@ def confirm(question: str, *, default: bool = False) -> bool:
             return False
 
 
-_NO_CREDENTIAL = ("nothing was entered - a paste that did not take would be "
-                  "stored as a remote with no credential in it")
+_NO_CREDENTIAL = "empty input; type or paste the value again"
 
 
 def secret(question: str, blank: str = _NO_CREDENTIAL) -> str:

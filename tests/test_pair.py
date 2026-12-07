@@ -184,7 +184,7 @@ def test_a_code_that_will_not_unwrap_does_not_burn_the_blob(tmp_path):
         init_cmd.run(ns(dest=str(dest_root), join=code.locator + code.secret,
                      machine="machine-b"), home_b)
 
-    assert "wrong or expired code" in str(exc.value)
+    assert "wrong or expired pairing code" in str(exc.value)
     assert dest.read(archive.pairing_key(code.locator)) is not None, \
         "a failed unwrap leaves the blob for the right code to claim"
     assert keyring.fetch_master(home=home_b) is None

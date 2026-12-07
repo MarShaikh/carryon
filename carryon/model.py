@@ -135,17 +135,13 @@ _SETTINGS: Final = ("version", "destination", "machine", "excludes", "carry")
 
 
 def machine_name_refusal(name: str) -> str | None:
-    """Why `name` cannot name a machine's Setup under carryon/setups/, or None."""
+    """Why `name` cannot name a machine's Setup in the Archive, or None."""
     rules = (
-        (not name.strip(), ("a machine's name is a directory under carryon/setups/ in "
-                            "the Archive, and that names nothing")),
-        (not _encodes(name) or "\x00" in name or "\\" in name,
-         "it holds a character this machine cannot write out"),
-        ("/" in name, ("that is a path, not a name - a '/' would nest its Setup "
-                       "where no other machine looks for it")),
-        (name in (".", ".."), "that is a directory reference, not a machine name"),
-        (_encodes(name) and len(name.encode()) > NAME_MAX,
-         "that is longer than any filesystem holds as a directory name"),
+        (not name.strip(), "cannot be empty"),
+        (not _encodes(name) or "\x00" in name or "\\" in name, "contains invalid characters"),
+        ("/" in name, "cannot contain '/'"),
+        (name in (".", ".."), "cannot be '.' or '..'"),
+        (_encodes(name) and len(name.encode()) > NAME_MAX, f"too long (max {NAME_MAX} bytes)"),
     )
     return next((why for broken, why in rules if broken), None)
 
@@ -175,7 +171,7 @@ def _strings(stored: Mapping[str, object], key: str) -> tuple[str, ...]:
 def _machine(stored: Mapping[str, object]) -> str:
     machine = stored.get("machine", socket.gethostname())
     why = (machine_name_refusal(machine) if isinstance(machine, str)
-           else "a machine's name is a string")
+           else "must be a string")
     if why is not None or not isinstance(machine, str):
         _fail("machine", f"{why}. Name this machine explicitly: `carryon init --machine NAME`")
     return machine

@@ -161,7 +161,7 @@ def test_a_wrong_secret_leaves_the_pairing_object_in_place(tmp_path, capsys):
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
         init_cmd.run(ns(dest=dest_spec, join=typo, machine="machine-b"), home_b)
-    assert "wrong or expired code" in str(exc.value)
+    assert "wrong or expired pairing code" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
 
     dest = DirectoryDestination(tmp_path / "archive")
@@ -184,7 +184,7 @@ def test_a_blob_sealed_under_one_label_is_refused_under_another():
     assert crypto.unseal(blob, MASTER, "session:" + UUID_A) == data
     with pytest.raises(crypto.CryptoError) as exc:
         crypto.unseal(blob, MASTER, "session:" + UUID_B)
-    assert "authenticate" in str(exc.value)
+    assert "integrity check" in str(exc.value)
 
 
 def test_a_session_served_at_another_sessions_key_is_refused(dest):
@@ -201,7 +201,7 @@ def test_a_session_served_at_another_sessions_key_is_refused(dest):
     # pull, and the sentence explaining it is the point of writing it.
     with pytest.raises(SystemExit) as exc:
         archive.get_session(dest, MASTER, UUID_A, key_a)
-    assert "authenticate" in str(exc.value)
+    assert "integrity check" in str(exc.value)
 
 
 def test_a_project_residue_served_as_a_session_is_refused(dest):
@@ -243,7 +243,7 @@ def test_a_flipped_ciphertext_byte_is_refused(dest):
     with pytest.raises(SystemExit) as exc:
         archive.get_session(dest, MASTER, UUID_A, key)
     message = str(exc.value)
-    assert "authenticate" in message
+    assert "integrity check" in message
     assert "passphrase" not in message, \
         "tampering is not a wrong-key message: it says the Archive was edited"
 
@@ -384,7 +384,7 @@ def test_a_tampered_pairing_blob_is_refused_and_not_burnt(tmp_path, capsys):
         init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     message = str(exc.value)
-    assert "tamper" in message or "not a carryon pairing" in message, message
+    assert "damaged" in message or "wrong or expired pairing code" in message, message
     assert keyring.fetch_master(home=home_b) is None
     assert dest.read(key) is not None, \
         "a tampered blob burnt the pairing code that would have worked"
@@ -624,5 +624,5 @@ def test_a_creation_time_past_a_floats_range_is_refused_by_name():
     """JSON carries integers of any size and float() raises on one past its range, which was
     an OverflowError out of `init --join` rather than the refusal every other bad payload gets."""
     raw = json.dumps({"master": "00" * 32, "created_at": 10 ** 400}).encode()
-    with pytest.raises(SystemExit, match="did not open into a pairing payload"):
+    with pytest.raises(SystemExit, match="wrong or expired pairing code"):
         pairing.read_payload(raw)

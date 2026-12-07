@@ -27,9 +27,8 @@ CLONE_ATTRIBUTES = ("# written by carryon on every sync: a Destination does not 
                     "* -text -eol -crlf -filter -ident -working-tree-encoding\n")
 REMOTE_PREFIX = "refs/remotes/origin/"
 _LS_TREE_FIELDS = 3  # "<mode> <type> <object>\t<path>"
-PROBE_SKIPPED = ("every write to a git repository is a commit that stays in its history for "
-                 "good, so the probe would leave junk there; a git push either lands or "
-                 "refuses by name, and the first `carryon push` is the write test")
+PROBE_SKIPPED = ("git repositories are tested on the first `carryon push` instead of writing "
+                 "a probe commit")
 
 
 def git_env() -> dict[str, str]:
@@ -89,10 +88,8 @@ class GitDestination:
         if stat.S_ISDIR(info.st_mode):
             return True
         raise SystemExit(
-            f"{self.describe()}: {self.clone_dir / '.git'} is not a directory, and carryon's "
-            "clone keeps git's own state there. A symlink or a gitfile at that name points git "
-            "at another repository, so the Archive would be committed and pushed to somebody "
-            "else's remote. Nothing carryon wrote put it there; move it aside.")
+            f"{self.describe()}: {self.clone_dir / '.git'} is not a directory. Move or remove it "
+            "so carryon can re-clone cleanly.")
 
     def _sync(self) -> None:
         _ = self._state(directory=True)
@@ -171,13 +168,9 @@ class GitDestination:
         what = ("is not in the commit at all" if stored is None
                 else "holds something other than what was written")
         raise SystemExit(
-            f"{self.describe()} took a write of {key} and the commit {what}.\n"
-            "git's write is a cache, and an ignore rule, a filter or an attribute can make add, "
-            "commit or push move nothing while every one of them exits 0. carryon turns those "
-            "off in the clone it owns, so something outside it is deciding here. This push "
-            "stopped: whatever it wrote before this object is in the Archive and the rest is "
-            "not, so fix the repository and run it again - a push writes every object it means "
-            "to, and repeating one is free.")
+            f"{self.describe()}: wrote {key}, but the commit {what} (check git ignore rules, "
+            "filters, or hooks). Push stopped; fix the repository and re-run "
+            "`carryon push --apply`.")
 
     def delete(self, key: str) -> bool:
         key = parse_key(key)
@@ -187,6 +180,5 @@ class GitDestination:
         self._commit_push(f"carryon: delete {key}")
         if key not in self._committed():
             return True
-        report_skipped(self.describe(), key, "carryon removed it and the commit still holds "
-                       "it, so it is still in the Archive")
+        report_skipped(self.describe(), key, "still present in git commit after deletion")
         return False

@@ -10,15 +10,10 @@ folder's conflict copy, a carryon whose shape this one does not know: all
 three arrive here, and all three used to take a leg down mid-run rather than
 be refused by name.
 
-The two shapes are one shape. A previous round moved the Index's validation
-from the container down to the fields it indexes out of an entry, and never
-brought the catalogue KEY into scope - so a Session UUID, which is used to
-build a path and to seal an object, is the one string in the Index nothing has
-ever asked about. A previous round turned every Destination-sourced failure
-into ObjectRefused, and left four bare `tarfile.open` calls across two modules
-and both legs - so a plaintext that is not a tar is a traceback from whichever
-of the four the run happens to reach first. Both are the shape the round-five
-gate named: a rule closed where it was reviewed and open where it was not.
+The two shapes are one shape. Index validation must cover catalogue keys as well
+as entry fields — a Session UUID is used to build a path and seal an object —
+and every unsealed tar read goes through `tars.tar_members` so a damaged object
+becomes `ObjectRefused` rather than a traceback.
 
 And so was the first fix for them. Sections 4 and 5 below are the same
 sentence applied one step further out, because each rule was spelled at the
@@ -1154,7 +1149,7 @@ def test_a_residue_record_this_machine_cannot_read_is_never_overwritten(
     assert push_cmd.run(ns(apply=True), archived.home_a) == 0
     out = capsys.readouterr().out
 
-    assert "skip" in out and "could not read" in out, \
+    assert "skip" in out and "Index entry could not be read" in out, \
         "the project was replaced, or dropped without a word"
     assert dest.read(archive.project_key(master, cwd)) == stored_before, \
         "a record this machine could not read was taken for no record, and " \

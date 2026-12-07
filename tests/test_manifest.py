@@ -48,7 +48,7 @@ def test_what_carryon_writes_reads_back_the_same():
 
 
 @pytest.mark.parametrize("document,named", [
-    (b"{not json", "will not parse"),
+    (b"{not json", "invalid MANIFEST.json"),
     (["a list"], "no 'agents' object"),
     ({"agents": []}, "no 'agents' object"),
     (doc(items=[3]), "an item is not an object"),

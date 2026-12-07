@@ -1,10 +1,8 @@
 """One question about who owns a path, asked wherever carryon writes content.
 
-The read side got its chokepoint last round: `config.read_carryable` is the
-one way to turn a user's path into bytes that leave the machine, and
-tests/test_state_chokepoint.py walks the package's syntax tree to say so. The
-write side was left as four separate answers, and the seventh round found the
-same defect in each of the places nobody had reviewed:
+On the read side, `config.read_carryable` is the single chokepoint verified by
+tests/test_state_chokepoint.py. This suite enforces the matching write-side
+ownership checks across every location carryon writes to:
 
   ~/.carryon/staging   made with a bare mkdir, so a link at that name sent a
                        whole plaintext Setup into the tree it pointed at. A
@@ -211,7 +209,7 @@ def test_a_component_under_the_state_directory_is_one_plain_name(part,
 
     assert isinstance(refused, fs.Refused)
     why = refused.why
-    assert "plain name" in why
+    assert "invalid state path component" in why
     assert not [p for p in home.rglob("*") if p.is_file()]
 
 
@@ -517,7 +515,7 @@ def test_the_writer_refuses_something_that_is_not_an_ordinary_file(tmp_path):
         why = fs.write_owned(fifo, b"incoming\n", root)
 
     assert why is not None
-    assert "ordinary file" in why, why
+    assert "non-regular file" in why, why
 
 
 def test_force_still_writes_through_a_link_the_user_owns(tmp_path):
@@ -581,7 +579,7 @@ def test_a_named_pipe_where_a_member_lands_does_not_hang_the_pull(tmp_path):
     owner = fs.held_by(fifo, home)
     assert owner is not None, \
         "a named pipe where a Transcript belongs was carryon's to write"
-    assert "ordinary file" in owner, owner
+    assert "non-regular file" in owner, owner
 
     with time_limit(what="reading the local copy of a member never returned"):
         # Asked directly, because the guard above is the caller's and a

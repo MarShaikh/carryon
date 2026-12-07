@@ -5,9 +5,8 @@ path mangled here defeats guards that are themselves correct. That is not a
 hypothesis: `cmd_capture` called `.expanduser().resolve()` on `--out` and
 `--archive`, and `resolve()` follows a symlink - so `fs.write_owned`,
 the one writer, was handed a path that was no longer the one the user named
-and answered its ownership question about the target. The guard was present,
-correct, and asked about the wrong path, which is round seven's lesson said
-in a place round seven did not look.
+and answered its ownership question about the target. The guard was present
+and correct, but asked about the wrong path.
 
 Three shapes of finding live here, and they are the same finding:
 
@@ -853,8 +852,8 @@ def test_the_refusal_sentence_is_one_sentence(tmp_path):
     writer does. Two spellings of one rule is what ADR-0010 is about, and a
     sentence is easier to copy than a check.
     """
-    assert ("holds that name, and carryon doesn't write through a link "
-            "it doesn't own") in fs.refusal(str(tmp_path / "somewhere"))
+    assert ("managed externally (" in fs.refusal(str(tmp_path / "somewhere"))
+            and "does not write through it" in fs.refusal(str(tmp_path / "somewhere")))
     assert str(tmp_path) in fs.refusal(str(tmp_path / "somewhere"))
 
 

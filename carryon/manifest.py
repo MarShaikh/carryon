@@ -157,11 +157,11 @@ def parse(raw: bytes) -> Manifest | str:
     try:
         loaded: object = json.loads(raw.decode())
     except (ValueError, RecursionError) as exc:
-        return f"MANIFEST.json will not parse ({exc})"
+        return f"invalid MANIFEST.json ({exc})"
     try:
         return _manifest(loaded)
     except _BadError as exc:
-        return f"MANIFEST.json is not one carryon wrote: {exc}"
+        return f"invalid MANIFEST.json: {exc}"
 
 
 def _manifest(loaded: object) -> Manifest:

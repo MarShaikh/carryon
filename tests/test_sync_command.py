@@ -243,7 +243,7 @@ def test_sync_without_apply_writes_nothing_and_names_the_caveat(
     assert tree_state(dest_root) == dest_before, \
         "a dry-run sync wrote at the Destination"
     lowered = flat(out)
-    assert "real pull" in lowered, \
+    assert "pull runs first" in lowered, \
         "the dry run never says the push plan is provisional on the pull: " \
         + out
     assert "carry more" in lowered or "may differ" in lowered, \
@@ -369,13 +369,13 @@ def test_a_subset_that_names_nothing_is_refused_not_read(tmp_path):
     for value in ("", ",", "  ,  "):
         with pytest.raises(SystemExit) as exc:
             common.subset(value, CATEGORIES, "category")
-        assert "names nothing" in str(exc.value)
+        assert "is empty" in str(exc.value)
 
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(SystemExit) as exc:
         pull_cmd.sync(ns(apply=False, category=""), home)
-    assert "names nothing" in str(exc.value), \
+    assert "is empty" in str(exc.value), \
         "an empty --category on sync silently became the history default"
 
 
@@ -562,11 +562,11 @@ def test_a_setup_only_pull_ignores_history_catalogue_damage(pushed, tmp_path,
 
     assert pull_cmd.run(ns(apply=True, category="knowledge"), home_b) == 0, \
         "a Setup-only pull flagged damage in a catalogue it was told to skip"
-    assert "could not read" not in capsys.readouterr().out
+    assert "couldn't be read" not in capsys.readouterr().out
 
     assert pull_cmd.run(ns(apply=True), home_b) == 2, \
         "the default pull stopped flagging the same damage"
-    assert "could not read" in capsys.readouterr().out
+    assert "couldn't be read" in capsys.readouterr().out
 
 
 def test_a_manifest_category_carryon_does_not_know_refuses_the_setup(paired, capsys):
@@ -663,14 +663,14 @@ def test_the_dry_run_caveat_is_honest_when_the_setup_travels(partner, capsys):
     capsys.readouterr()
     assert pull_cmd.sync(ns(apply=False), partner) in (0, 1)
     history_only = capsys.readouterr().out
-    assert "can only carry more" in history_only
-    assert "can replace Setup files" not in history_only
+    assert "may carry more" in history_only
+    assert "may replace Setup files" not in history_only
 
     assert pull_cmd.sync(ns(apply=False, category="all"), partner) in (0, 1, 2)
     widened = capsys.readouterr().out
-    assert "can replace Setup files" in widened, \
+    assert "may replace Setup files" in widened, \
         "the widened dry run kept the History-only reassurance"
-    assert "can only carry more" not in widened.split("sync dry run")[1].split(
+    assert "may carry more" not in widened.split("sync dry run")[1].split(
         "Dry run: would push")[0]
 
 

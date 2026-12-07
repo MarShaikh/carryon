@@ -414,7 +414,7 @@ def test_every_archive_object_is_sealed_to_its_own_label(journey):
                 continue
             with pytest.raises(crypto.CryptoError) as exc:
                 crypto.unseal(blob, master, other)
-            assert "does not authenticate" in str(exc.value)
+            assert "failed integrity check" in str(exc.value)
 
 
 def test_a_real_push_leaves_the_setup_sealed_and_its_bookkeeping_intact(
@@ -638,7 +638,7 @@ def test_a_session_served_at_another_sessions_key_is_withheld_and_flagged(
 
     assert pull_cmd.run(ns(apply=True), joined.home_b) == 2
     out = capsys.readouterr().out
-    assert "does not authenticate" in out
+    assert "failed integrity check" in out
     landed = list((joined.home_b / ".claude").rglob(U2 + ".jsonl"))
     assert landed == [], \
         "a Session served under another Session's key reached the tree"
@@ -846,12 +846,11 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     # The link never became a read at all: a Destination that serves a symlink
     # is refused at the transport, before the bytes behind it are opened, so
     # the victim's secret is not even loaded to be rejected later.
-    assert LINKED_OBJECT in out and "a symlink, and a Destination does not " \
-        "get to point carryon at a file" in out, \
+    assert LINKED_OBJECT in out and "is a symlink" in out, \
         "a link planted at an object key went unmentioned"
     # The invented machine is named and loses, and nothing it carries is
     # weighed: an unvouched name cannot be the Setup this pull restores.
-    assert "no master key holder pushed it" in out, \
+    assert "not recorded in the Index" in out, \
         "the invented machine went unmentioned"
     assert U1 in out and "integrity check" in out, \
         "the corrupted Session was dropped without a word"
@@ -1055,7 +1054,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     config.save(cfg, home)
     with pytest.raises(SystemExit) as exc:
         push_cmd.run(ns(apply=True), home)
-    assert "carryon's own state" in str(exc.value)
+    assert "~/.carryon" in str(exc.value)
     capsys.readouterr()
     assert carried_bytes(journey.archive_root) == before, \
         "a refused push still moved bytes to the Destination"
@@ -1070,7 +1069,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     assert push_cmd.run(ns(apply=True), home) == 2
     out = capsys.readouterr().out
     assert "Setup: not pushed - carryon won't carry these paths:" in out
-    assert "reads carryon's own state" in out
+    assert "points into ~/.carryon" in out
     assert ".mytool/cfg.json" in out, "the refusal names the planted link"
     # the refusal is the Setup's, not the push's: the History is encrypted
     # and unchanged, so it reports rather than refuses (ADR-0001)
@@ -1364,7 +1363,7 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
     first = capsys.readouterr().out
     assert archive.INDEX_KEY in str(exc.value), \
         "the refusal does not name the object that went missing"
-    assert "deleted at the Destination" in str(exc.value)
+    assert "no Index at" in str(exc.value)
     assert tree_state(home_b / ".claude") == before, \
         "a pull against an Archive with no Index still wrote to the agent tree"
     assert "Setup: restored from machine" not in first
@@ -1547,8 +1546,8 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
             f"a Session's contents reached the project repo at {rel}"
 
     # -- each one named, and counted as deference rather than as a failure ---
-    assert ("  not written: 4 files - a link already holds each path (a "
-            "History is never written through one, --force included):") in out
+    assert ("  not written: 4 files - externally owned (History never writes "
+            "through links, even with --force):") in out
     for rel in (f".claude/projects/{slug}/{U1}/subagents/sub-1.jsonl",
                 f".claude/projects/{slug}/{U1}/workflows/run-1/journal.jsonl",
                 f".claude/projects/{slug}/memory/MEMORY.md",
@@ -1578,7 +1577,7 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
         "--force wrote a restored Session through a link it does not own"
     assert (app / U1 / "subagents").is_symlink()
     assert (app / U1 / "workflows" / "run-1" / "journal.jsonl").is_symlink()
-    assert "--force included" in forced
+    assert "even with --force" in forced
 
     # -- and a third pull is still deference, not a slow write-through -------
     assert pull_cmd.run(ns(apply=True), home_b) == 0
@@ -1820,7 +1819,7 @@ def test_a_damaged_archive_lands_everything_undamaged_and_names_the_rest(
     assert "): 3 files written" in out and "  skipped: " in out
 
     # -- both damaged records named, neither silently dropped ----------------
-    assert U1 in out and "not a tar" in out, \
+    assert U1 in out and "not a readable tar archive" in out, \
         "the damaged Session object was dropped without a word"
     assert U2 in out and "sessions" in out, \
         "the Index entry this machine could not use went unmentioned"
@@ -2136,16 +2135,15 @@ def test_a_pull_whose_setup_is_refused_exits_non_zero_through_the_cli(
     # so `carryon pull` in a script is answerable before anything is written.
     assert cli.main(["pull"]) == 1
     planned = capsys.readouterr().out
-    assert "failed its integrity check" in planned
+    assert "failed integrity check" in planned
     assert tree_state(home_b / ".claude") != {}, "the fixture built no tree"
 
     before = tree_state(home_b / ".claude")
     assert cli.main(["pull", "--apply"]) == 2, \
         "a refused Setup came back as a successful pull"
     out = capsys.readouterr().out
-    assert "failed its integrity check" in out
-    assert ("The key is right, so it was changed or damaged at the "
-            "Destination; nothing was restored from it.") in out
+    assert "failed integrity check" in out
+    assert "it may be damaged at the Destination" in out
     # The refusal is whole, and the summary is where a script reads that: the
     # seal's own sentence says why one object was refused, these two say that
     # nothing out of it was used. The freshness door spells its refusal

@@ -164,7 +164,7 @@ def test_apply_writes_a_session_claude_code_resumes(home, capsys):
     before = source.read_bytes()
     code, out = run(home, capsys)
     assert code == 0
-    assert "Handed over 1 Codex Session(s)" in out
+    assert "Handed over 1 Codex Session to Claude Code" in out
     lines = records(landed(home))
     session_id = handover.target_id(CODEX_UUID)
     assert [r["type"] for r in lines] == ["user", "assistant"]
@@ -397,7 +397,7 @@ def test_mcp_servers_go_through_claude_mcp_add(home, capsys, added):
                                 "url": "https://tracker.example/mcp",
                                 "headers": {"X-Team": "core"}}
     assert set(added) == {"docs", "tracker"}
-    assert "Added 2 MCP server(s)" in out
+    assert "Added 2 MCP servers" in out
     assert "MCP server docs: left out cwd" in out
     assert "MCP server docs holds what looks like a credential" in out
     assert "a1B2c3D4e5" not in out
@@ -411,14 +411,14 @@ def test_an_mcp_server_claude_code_already_has_is_left_alone(
     run(home, capsys)
     first = dict(added)
     _code, out = run(home, capsys)
-    assert "Added 0 MCP server(s) to Claude Code; 2 already there." in out
+    assert "Added 0 MCP servers to Claude Code; 2 already there." in out
     assert added == first
 
 
 def test_a_dry_run_adds_no_mcp_server(home, capsys, added):
     codex_config(home)
     _code, out = run(home, capsys, apply=False)
-    assert "Would add 2 MCP server(s)" in out
+    assert "Would add 2 MCP servers" in out
     assert added == {}
 
 

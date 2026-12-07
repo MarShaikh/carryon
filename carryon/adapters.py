@@ -48,8 +48,7 @@ CLAUDE_CODE = Adapter(
                  "machine-local history", "regenerated"),
         Excluded(".claude/{sessions,session-env,tasks,jobs}", "live run state", "not portable"),
         Excluded(".claude/history.jsonl", "prompt history",
-                 "prompt-box recall, not a Transcript - the History carries Sessions, and "
-                 "this is neither part of one nor needed to resume"),
+                 "prompt-box recall, not needed to resume Sessions"),
         Excluded(".claude/backups", "config backups", "belong to the old machine"),
     ),
     known_entries=(
@@ -76,21 +75,20 @@ CODEX = Adapter(
               layout="codex-rollouts"),
     ),
     exclude=(
-        Excluded(".codex/auth.json", "CREDENTIAL", "log in again on the new machine"),
+        Excluded(".codex/auth.json", "credential", "log in again on the new machine"),
         Excluded(".codex/installation_id", "machine identity", "regenerated on install"),
         Excluded(".codex/skills/", "vendor skills under .system, and any of your own beside them",
-                 "the vendor ones are recreated by the install and carrying them pins a stale "
-                 "version; carryon has no way yet to take your own without them, so none of "
-                 "this directory travels - copy it by hand if you keep skills here"),
+                 "contains vendor-managed skills recreated on install; copy any custom skills "
+                 "here by hand"),
         Excluded(".codex/{state_*.sqlite*,logs_*.sqlite}", "opaque local state", "not portable"),
         Excluded(".codex/{cache,tmp,.tmp,log,logs,shell_snapshots,models_cache.json}",
                  "caches and machine-local scratch", "regenerated"),
         Excluded(".codex/version.json", "the installed Codex version",
-                 "written by the install; the new machine's own is the true one"),
+                 "written by the install"),
         Excluded(".codex/history.jsonl", "prompt history",
-                 "prompt-box recall, not a Transcript - not part of the History"),
+                 "prompt-box recall, not part of the History"),
         Excluded(".codex/.personality_migration", "one-time migration marker",
-                 "written by the install; means nothing on a fresh machine"),
+                 "written by the install"),
     ),
     known_entries=(
         "config.toml", "AGENTS.md", "memories", "skills",
@@ -137,8 +135,7 @@ CURSOR = Adapter(
                  "lives in app storage as opaque per-workspace databases, not as transcripts "
                  "under ~/.cursor - no History is carried for this agent"),
         Excluded(".cursor/.gitignore", "Cursor-managed ignore rules",
-                 "Cursor rewrites it; note that its existence means Cursor expects people to "
-                 "version-control ~/.cursor"),
+                 "rewritten by Cursor"),
     ),
     known_entries=(
         "cli-config.json", "rules", "commands", "agents", "skills-cursor",

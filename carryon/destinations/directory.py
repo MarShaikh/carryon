@@ -18,23 +18,21 @@ from typing import Literal
 from .base import Key, parse_key, report_skipped, usable_keys
 
 TMP_PREFIX = ".carryon-tmp-"
-SYMLINK = "a symlink, and a Destination does not get to point carryon at a file"
-HARD_LINK = ("a hard link to a file elsewhere on this machine, and a Destination does not get "
-             "to point carryon at one")
-NOT_ORDINARY = "not an ordinary file"
+SYMLINK = "is a symlink"
+HARD_LINK = "is a hard link"
+NOT_ORDINARY = "not a regular file"
 _ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR})
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-_NOBODY_ELSE = ("Nothing carryon wrote put that there; remove it, or use a Destination nobody "
-                "else writes to.")
+_NOBODY_ELSE = "Remove it or use a dedicated Destination."
 
 
 def why_failed(exc: OSError, what: str) -> str:
     if exc.errno == errno.ELOOP:
-        return f"{what} is {SYMLINK}"
+        return f"{what} {SYMLINK}"
     if exc.errno == errno.ENAMETOOLONG:
-        return f"{what} is a name too long for this filesystem"
+        return f"{what}: name too long"
     if exc.errno in (errno.EACCES, errno.EPERM):
-        return f"{what} cannot be reached from here - no permission"
+        return f"{what}: permission denied"
     return f"{what}: {exc.strerror or exc}"
 
 
@@ -51,7 +49,7 @@ def _unlink_object(at: int, leaf: str) -> str | None:
             os.unlink(leaf, dir_fd=at)
     except OSError as exc:
         if exc.errno not in _ABSENT:
-            return f"this machine would not delete it ({why_failed(exc, 'the object')})"
+            return f"cannot delete ({why_failed(exc, 'the object')})"
     return None
 
 
@@ -137,7 +135,7 @@ class DirectoryDestination:
     def write(self, key: str, data: bytes) -> None:
         walked = self._descend(key, create=True)
         if not isinstance(walked, tuple):
-            raise SystemExit(f"{self.describe()} will not take a write of {key}: {walked}. "
+            raise SystemExit(f"{self.describe()}: cannot write {key} ({walked}). "
                              f"{_NOBODY_ELSE}")
         at, leaf = walked
         try:
@@ -151,15 +149,15 @@ class DirectoryDestination:
         except OSError:
             linked = False
         if linked:
-            raise SystemExit(f"{self.describe()} holds a symlink at {key} - refusing to write "
-                             f"through it. {_NOBODY_ELSE}")
+            raise SystemExit(f"{self.describe()}: refusing to write through symlink at {key}. "
+                             f"{_NOBODY_ELSE}")
         tmp = TMP_PREFIX + os.urandom(8).hex()
-        refused = f"{self.describe()} will not take a write of {key}: "
+        refused = f"{self.describe()}: cannot write {key}: "
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
                          dir_fd=at)
         except OSError as exc:
-            raise SystemExit(refused + why_failed(exc, "the in-flight file beside it")) from exc
+            raise SystemExit(refused + why_failed(exc, "temporary file")) from exc
         try:
             with os.fdopen(fd, "wb") as handle:
                 _ = handle.write(data)
@@ -176,7 +174,7 @@ class DirectoryDestination:
         if not isinstance(walked, tuple):
             if walked is None:
                 return True
-            self._skip(key, f"this machine would not say whether the delete landed ({walked})")
+            self._skip(key, f"cannot verify deletion ({walked})")
             return False
         at, leaf = walked
         try:

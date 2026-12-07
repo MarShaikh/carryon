@@ -22,10 +22,8 @@ from .base import Key, parse_key, report_skipped, usable_keys
 DIR_NOT_FOUND = 3
 NO_RCLONE = ("rclone not found on PATH - install it (https://rclone.org) or choose a directory "
              "or git Destination")
-_AMBIGUOUS = ("the remote holds an object AND a prefix at that key, and `rclone cat` on a prefix "
-              "concatenates everything under it - so nothing here can say which bytes are the "
-              "object's. Nothing carryon wrote put that prefix there; remove it, or use a "
-              "Destination nobody else writes to")
+_AMBIGUOUS = ("remote has both an object and a directory/prefix at this key; remove the extra "
+              "prefix or use a dedicated Destination")
 
 
 def _decoded(raw: bytes) -> str:
@@ -75,20 +73,14 @@ class RcloneDestination:
 
     def _unreachable(self, what: str, why: str) -> SystemExit:
         return SystemExit(
-            f"{self.describe()} would not {what}: {why}\n"
-            "carryon cannot tell a remote that is refusing from an Archive that is empty, and "
-            "reading one as the other would either restore nothing or push a fresh catalogue "
-            f"over everything stored. Fix the remote (`rclone lsf {self.target}` says what it "
-            "says to rclone) and run this again.")
+            f"{self.describe()}: failed to {what} ({why}). Check the remote with "
+            f"`rclone lsf {self.target}` and try again.")
 
     def _not_stored(self, key: str, what: str) -> SystemExit:
         return SystemExit(
-            f"{self.describe()} reported a successful upload of {key} and {what}.\n"
-            "rclone exits 0 for a transfer it decided not to make, so this is usually `dry_run` "
-            "in the rclone config, or a filter rule that matches the temp file carryon uploads "
-            "from. This push stopped here: whatever it wrote before this object is in the "
-            "Archive and the rest is not, so fix the remote and run it again - a push writes "
-            "every object it means to, and repeating one is free.")
+            f"{self.describe()}: upload of {key} reported success, but {what} (check for "
+            "`dry_run` or filter rules in rclone config). Push stopped; fix the remote and "
+            "re-run `carryon push --apply`.")
 
     def missing_container(self, key: str) -> str | None:
         """Why the first path component (a bucket, on an object store) is not there, or None."""
@@ -98,14 +90,11 @@ class RcloneDestination:
         if result.returncode == 0:
             return None
         if result.returncode != DIR_NOT_FOUND:
-            return (f"the remote would not say whether {printable(first)!r} is there: "
+            return (f"cannot check whether {printable(first)!r} exists on {printable(remote)}: "
                     + (_tail(result.stderr, 1) or "no reason given"))
-        return (f"{printable(remote)}: has no {printable(first)!r} in it. On an object store "
-                "that first component is a BUCKET, and rclone's upload would create one - so "
-                "carryon stops here rather than put a billable resource in your account "
-                f"without asking. Make it yourself (`rclone mkdir {printable(remote)}:"
-                f"{printable(first)}`), or run `carryon init` with no --dest and pick a cloud "
-                "service, where carryon offers to create it after asking.")
+        return (f"{printable(remote)}:{printable(first)} does not exist. Create it with "
+                f"`rclone mkdir {printable(remote)}:{printable(first)}` or run `carryon init` "
+                "interactively to create it.")
 
     def read(self, key: str) -> bytes | None:
         result = self._run("cat", self._under(parse_key(key)))
@@ -121,7 +110,7 @@ class RcloneDestination:
         if isinstance(there, str):
             raise self._unreachable(f"say whether it holds {key}", there)
         if there:
-            report_skipped(self.describe(), key, "the remote lists it and would not serve it: "
+            report_skipped(self.describe(), key, "remote lists object but could not read it: "
                            + (_tail(result.stderr, 1) or "no reason given"))
         return None
 
@@ -144,16 +133,15 @@ class RcloneDestination:
             return
         if result.returncode == 0:
             if self._listed(key, as_prefix=True) is True:
-                raise SystemExit(f"{self.describe()} holds an object AND a prefix at {key}, so "
-                                 f"it cannot serve back what was just written there: {_AMBIGUOUS}.")
-            raise self._not_stored(key, "is serving something other than what was uploaded - "
-                                        "the version that was there before it, most likely")
+                raise SystemExit(f"{self.describe()}: cannot verify write at {key} "
+                                 f"({_AMBIGUOUS}).")
+            raise self._not_stored(key, "read-back did not match what was uploaded")
         there = self._listed(key)
         if isinstance(there, str):
-            raise self._unreachable(f"say whether the write of {key} landed", there)
+            raise self._unreachable(f"verify write of {key}", there)
         if not there:
-            raise self._not_stored(key, "is not holding what was uploaded")
-        raise self._unreachable(f"serve back the {key} it has just accepted",
+            raise self._not_stored(key, "object is missing after upload")
+        raise self._unreachable(f"read back {key} after upload",
                                 _tail(result.stderr, 1) or "no reason given")
 
     def delete(self, key: str) -> bool:
@@ -164,13 +152,12 @@ class RcloneDestination:
         if there is False:
             return True
         report_skipped(self.describe(), key,
-                       f"the remote would not say whether the delete landed ({there})"
+                       f"cannot verify deletion ({there})"
                        if isinstance(there, str) else
-                       f"the remote would not delete it ({said}), so it is still in the Archive"
+                       f"delete failed ({said}); object is still in the Archive"
                        if said else
-                       "the remote reported a successful delete and is still serving it - "
-                       "usually `dry_run` in the rclone config, or a filter rule. It is still in "
-                       "the Archive")
+                       "remote reported delete succeeded, but object is still present "
+                       "(check rclone `dry_run` or filter rules)")
         return False
 
     def list(self, prefix: str = "") -> builtins.list[Key]:

@@ -296,7 +296,7 @@ def _take(session: discovery.Tree, source: Path, home: Path,
         return "it recorded no project folder"
     data, why = config.read_carryable(source, home, identities)
     if data is None:
-        return why or "it would not read"
+        return why or "cannot read"
     talk = conversation(data)
     plan.unknown.update(talk.unknown)
     version = talk.meta.get("cli_version")
@@ -336,8 +336,8 @@ def _write(sessions: list[_Handing], home: Path, *, apply: bool) -> _Wrote:
 def _session_lines(wrote: _Wrote, skipped: list[tuple[str, str]], home: Path, *,
                    apply: bool, verbose: bool) -> list[str]:
     already = f"; {len(wrote.already)} already handed over" if wrote.already else ""
-    lines = [(f"{'Handed over' if apply else 'Would hand over'} {len(wrote.written)} Codex "
-             f"Session(s) to Claude Code{already}.")]
+    lines = [(f"{'Handed over' if apply else 'Would hand over'} "
+              f"{counted(len(wrote.written), 'Codex Session')} to Claude Code{already}.")]
     if verbose:
         lines += [f"  {'wrote' if apply else 'write'}  ~/{printable(rel_to_home(s.target, home))}"
                   f"  <- ~/{printable(s.rel)} ({counted(len(s.turns), 'turn')})"
@@ -392,7 +392,7 @@ def run(args: argparse.Namespace, home: Path) -> int:
     for line in said:
         print(line)
     if not apply:
-        print("\nDry run. Re-run with --apply to write them.")
+        print("\nDry run - add --apply to write")
     elif wrote.written:
         print("\nResume one with `claude --resume` from its project folder.")
     return 1 if wrote.refused or refused else 0

@@ -227,3 +227,90 @@ def test_no_string_carryon_can_print_cites_an_adr():
                     and "ADR-" in node.value and id(node) not in docs):
                 found.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert not found, found
+
+
+def test_no_user_string_leaks_internal_jargon_or_sloppy_plurals():
+    """User-facing string constants stay plain and avoid implementation leakage."""
+    banned = (
+        "ValueError",
+        "Python str",
+        "unpaired surrogate",
+        "pairing blob",
+        "pairing payload",
+        "no argv",
+        "argv here",
+        "syscalls take",
+        "this machine would not",
+        "this machine will not",
+        "categorys",
+        "(s)",
+    )
+    found = []
+    for path in sorted((ROOT / "carryon").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docs = _docstrings(tree)
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and id(node) not in docs):
+                for needle in banned:
+                    if needle in node.value:
+                        found.append(f"{path.relative_to(ROOT)}:{node.lineno}: {needle!r}")
+    assert not found, found
+
+
+def test_updated_refusals_and_empty_states(tmp_path, capsys):
+    """Pin improved plain refusals and empty-state lines across subsystems."""
+    from carryon import arguments, fs, hooks, lock, stored_setup
+    from carryon.destinations import rclone_setup
+    from carryon.entries import SetupEntry
+
+    # common.subset pluralises 'categories' properly
+    msg = refusal(lambda: common.subset("bogus", ("config", "history"), "category"))
+    assert "known categories:" in msg
+
+    # arguments: directory where file expected, and unstatable path
+    existing_dir = tmp_path / "dir"
+    existing_dir.mkdir()
+    msg = refusal(lambda: arguments.named_path(
+        str(existing_dir), "--archive", "file to make", tmp_path))
+    assert "is a directory; expected a file path" in msg
+    kind, why = arguments.shape(tmp_path / ("a" * 5000), follow=True)
+    assert kind == "unanswered" and "cannot inspect path" in why
+
+    # fs.held_by on unstatable path
+    assert "cannot inspect" in (fs.held_by(tmp_path / ("a" * 5000), tmp_path) or "")
+
+    # stored_setup missing stamp
+    why_stamp = stored_setup.freshness({}, "mac-a", SetupEntry("2026-01-01", "abc"))
+    assert why_stamp is not None and "is missing its stamp" in why_stamp
+
+    # rclone_setup.make_place flag and NUL refusals
+    assert "cannot start with '-'" in (rclone_setup.make_place("-bucket") or "")
+    assert "NUL byte" in (rclone_setup.make_place("bad\x00name") or "")
+
+    # lock._open failure
+    msg = refusal(lambda: lock._open(tmp_path / "missing" / "archive.lock"))
+    assert "cannot open lock file" in msg
+
+    # capture._write_out when target is an existing file
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    home = bare(tmp_path, "cap_home")
+    collected = capture.setup.collect(home, {})
+    assert isinstance(collected, capture.setup.Collected)
+    msg = refusal(lambda: capture._write_out(blocker, home, collected))
+    assert "cannot create directory" in msg
+
+    # hooks: malformed settings.json structure
+    hook_home = bare(tmp_path, "hook_home")
+    (hook_home / ".claude").mkdir()
+    (hook_home / ".claude" / "settings.json").write_text('{"hooks": []}')
+    msg = refusal(lambda: hooks.install(ns(), hook_home))
+    assert "unexpected structure" in msg
+
+    # resolve: empty state when no conflicts are filed
+    res_home = bare(tmp_path, "res_home")
+    init_cmd.run(ns(dest=str(tmp_path / "res_archive"), machine="mac-a"), res_home)
+    capsys.readouterr()
+    assert resolve.run(ns(paths=[]), res_home) == 0
+    assert "No memory conflicts are filed." in capsys.readouterr().out

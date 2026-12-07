@@ -26,10 +26,10 @@ from carryon.model import (
 )
 from carryon.text import printable
 
-HANDPICKED_NOTE = "handpicked - no adapter vouches for this"
-WHY_STATE = "it reads carryon's own state (~/.carryon)"
-WHY_OUTSIDE_HOME = "it reads a file outside $HOME"
-WHY_STATE_UNANSWERED = "carryon cannot tell whether it reads its own state (~/.carryon)"
+HANDPICKED_NOTE = "handpicked"
+WHY_STATE = "points into ~/.carryon"
+WHY_OUTSIDE_HOME = "points outside $HOME"
+WHY_STATE_UNANSWERED = "cannot verify whether path is inside ~/.carryon"
 
 
 def load(home: Path) -> Config:
@@ -39,7 +39,7 @@ def load(home: Path) -> Config:
     if stored is None:
         return Config.default()
     if isinstance(stored, fs.Refused):
-        raise SystemExit(f"{path}: carryon reads its config on every command and {stored.why}")
+        raise SystemExit(f"{path}: cannot read config ({stored.why})")
     return parse_config(stored)
 
 
@@ -106,7 +106,7 @@ class StateIdentities:
             return ""
         path, reason = self.unreadable[0]
         more = f" (and {len(self.unreadable) - 1} more)" if len(self.unreadable) > 1 else ""
-        return (f"{WHY_STATE_UNANSWERED}: {printable(path)} would not list "
+        return (f"{WHY_STATE_UNANSWERED}: cannot list {printable(path)} "
                 f"({printable(reason)}){more}")
 
     def holds(self, info: os.stat_result) -> bool:
@@ -190,7 +190,7 @@ def read_carryable(path: Path, home: Path, identities: StateIdentities | None = 
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as handle:
             return _read_open(handle, ids)
     except (OSError, ValueError) as exc:
-        return None, f"this machine would not read it ({fs.why_failed(exc)})"
+        return None, f"cannot read ({fs.why_failed(exc)})"
 
 
 def _read_open(handle: BinaryIO, identities: StateIdentities) -> tuple[bytes | None, str | None]:
@@ -198,7 +198,7 @@ def _read_open(handle: BinaryIO, identities: StateIdentities) -> tuple[bytes | N
     if identities.holds(info):
         return None, WHY_STATE
     if not stat.S_ISREG(info.st_mode):
-        return None, "it is not an ordinary file - a socket, a device or a named pipe"
+        return None, "not a regular file"
     return handle.read(), None
 
 
@@ -238,30 +238,28 @@ def _unhomed(raw: str, home: Path) -> str:
     """A `carry` entry with '~' and an absolute home prefix taken off."""
     path = raw.strip().rstrip("/")
     if not spellable(path):
-        raise SystemExit(f"carry: {raw!r} holds a character no filesystem can spell (a NUL or a "
-                         "lone surrogate), so nothing on this machine can be read from it")
+        raise SystemExit(f"carry: {raw!r} contains invalid path characters")
     path = path[2:] if path.startswith("~/") else "" if path == "~" else path
     if not path.startswith("/"):
         return path
     try:
         return str(Path(path).relative_to(home))
     except ValueError:
-        raise SystemExit(f"carry: {raw} is outside $HOME - only paths under home can join a "
-                         "Setup") from None
+        raise SystemExit(f"carry: {raw} is outside $HOME") from None
 
 
 def _relative_to_home(raw: str, home: Path) -> str:
     parts = PurePosixPath(_unhomed(raw, home)).parts
     if ".." in parts:
-        raise SystemExit(f"carry: {raw} escapes $HOME - only paths under home can join a Setup")
+        raise SystemExit(f"carry: {raw} escapes $HOME")
     if not parts:
-        raise SystemExit(f"carry: {raw!r} is the entire home directory - refusing to carry it")
+        raise SystemExit(f"carry: {raw!r} cannot be the entire home directory")
     path = PurePosixPath(*parts).as_posix()
     target = Path(home) / path
-    why = ("leads outside $HOME - only paths under home can join a Setup"
+    why = ("resolves outside $HOME"
            if not stays_under_home(target, home) else
-           "is carryon's own state - the master key can live under ~/.carryon, and a Setup "
-           "contains no credentials" if lands_in_state(target, home) else None)
+           "points into ~/.carryon, which carryon never carries"
+           if lands_in_state(target, home) else None)
     if why is not None:
         raise SystemExit(f"carry: {raw} {why}")
     return path
@@ -274,8 +272,7 @@ def user_adapter(cfg: Config, home: Path) -> Adapter:
         src = _relative_to_home(raw, home)
         kind = fs.kind_of(home / src)
         if isinstance(kind, fs.Refused):
-            raise SystemExit(f"carry: {printable(raw)!r}: {kind.why} - nothing can be read "
-                             "from it")
+            raise SystemExit(f"carry: {printable(raw)!r}: {kind.why}")
         made = Tree if kind == "dir" else File
         items.append(made(src, f"handpicked/{src}", CONFIG, HANDPICKED_NOTE))
     return Adapter(key="handpicked", name="Handpicked paths", detect="",

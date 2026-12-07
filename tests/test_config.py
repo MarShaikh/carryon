@@ -165,7 +165,7 @@ def test_user_adapter_refuses_home_spelled_absolutely(tmp_path):
 @pytest.mark.parametrize("raw", ["~/.carryon", ".carryon", "~/.carryon/master.key"])
 def test_user_adapter_refuses_carryons_own_state(tmp_path, raw):
     """master.key is bare hex no scanner matches; a Setup holding it would carry the trust root."""
-    with pytest.raises(SystemExit, match="master key"):
+    with pytest.raises(SystemExit, match=r"~/\.carryon"):
         config.user_adapter(carrying(raw), build_home(tmp_path))
 
 

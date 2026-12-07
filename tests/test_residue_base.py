@@ -215,8 +215,7 @@ def test_a_state_file_that_will_not_read_means_no_bases_and_one_warning(
     out = capsys.readouterr().out
     assert SKIP in out, "an edit with no readable Base was pushed anyway"
     assert stored_memory(pair)["memory/notes.md"] == NOTES
-    assert out.count("an edited memory file only travels if it adds to the "
-                     "end of the other copy") == 1, \
+    assert out.count("three-way memory tracking are disabled") == 1, \
         "the lost Bases were not said exactly once"
 
 
@@ -363,7 +362,7 @@ def test_a_replayed_residue_is_refused_on_pull(pair, capsys):
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "alpha\nBETA\ngamma\n", "a replayed residue overwrote current memory"
     assert code == 2
-    assert "not the version the Index records" in out
+    assert "does not match the hash in the Index" in out
 
 
 def test_a_replayed_residue_is_refused_on_push(pair, capsys):
@@ -376,7 +375,7 @@ def test_a_replayed_residue_is_refused_on_push(pair, capsys):
 
     assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     out = capsys.readouterr().out
-    assert SKIP in out and "not the version the Index records" in out
+    assert SKIP in out and "does not match the hash in the Index" in out
     assert residue_object(pair) == (key, old_blob), \
         "push overwrote an object that is not the one the Index names"
 
@@ -435,7 +434,7 @@ def test_resolve_refuses_a_path_with_nothing_filed(pair):
     local = memory(pair.home_b) / "todo.md"
     with pytest.raises(SystemExit) as exc:
         resolve.run(ns(paths=[str(local)], apply=True), pair.home_b)
-    assert "nothing is filed" in str(exc.value)
+    assert "no conflict is filed" in str(exc.value)
     assert bases_of(pair.home_b, pair)["memory/todo.md"] == sha(TODO)
 
 

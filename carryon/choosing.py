@@ -48,7 +48,7 @@ def choose_destination(candidates: Sequence[tuple[str, str]]) -> str:
     options = [f"{label} - {spec}" for spec, label in usable]
     if git_offered:
         options.append("a private git repository (type its URL)")
-    options.append("a cloud service (carryon sets one up through rclone)")
+    options.append("a cloud service (via rclone)")
     options.append("somewhere else (type a Destination spec)")
 
     picked = prompting.choose("Where should the Archive live?", options)
@@ -90,8 +90,7 @@ def _provider_flow() -> str:
                                                default=field.default)
     rclone_setup.create_remote(name, provider.rclone_type,
                                providers.config_pairs(provider, answers))
-    print(f"rclone remote {name!r} created - the credential went to "
-          "rclone's config, and carryon kept nothing.")
+    print(f"rclone remote {name!r} created (credentials stored in rclone's config).")
 
     place = prompting.ask(provider.place_question)
     _offer_place(provider, name, place)
@@ -101,15 +100,13 @@ def _provider_flow() -> str:
 def _offer_place(provider: providers.Provider, name: str, place: str) -> None:
     """Offer to create the bucket or directory: never silently when it is billable."""
     if provider.place_costs:
-        print(f"A {provider.place} is a billable resource in your account, "
-              "so carryon never creates one silently.")
+        print(f"Creating a {provider.place} may incur charges in your account.")
         make = prompting.confirm(f"Create {provider.place} {place!r} now?", default=False)
     else:
         make = prompting.confirm(f"Create {provider.place} {place!r} on the remote now?",
                                  default=True)
     if not make:
-        print(f"Not created - if the {provider.place} is not there, the "
-              "reachability probe will say so before anything is minted.")
+        print(f"Not created. carryon will check that the {provider.place} exists next.")
         return
     why = rclone_setup.make_place(f"{name}:{place}", provider.mkdir_flags)
     if why is not None:
@@ -138,15 +135,10 @@ def confirm_fresh(dest: Destination) -> None:
     """
     if archive.occupied(dest):
         raise SystemExit(
-            f"there is already an Archive at {dest.describe()}, and this "
-            "machine is not joining it.\n"
-            "Setting up over one mints a SECOND recovery key: the two open "
-            "different Archives, nothing tells them apart, and the first "
-            "push fails long after the key was printed. To put this machine "
-            "on that Archive, run `carryon pair` on a machine already on it "
-            "and then `carryon init --join CODE --dest SPEC` here. To start "
-            "a separate Archive, name a Destination nothing has been pushed "
-            "to.")
+            f"an Archive already exists at {dest.describe()}.\n"
+            "To join it, run `carryon pair` on a paired machine and then "
+            "`carryon init --join CODE --dest SPEC` here. To start a new "
+            "Archive, choose an empty Destination.")
     _confirm_reachable(dest)
 
 
@@ -181,14 +173,12 @@ def confirm_recovering(dest: Destination) -> None:
 
 
 _FRESH_TAIL = (
-    "No key was minted and no config was written on this machine. If "
-    "this init created an rclone remote, that remote is saved in "
-    "rclone's config and a re-run of `carryon init` will offer it as a "
-    "candidate. Fix the Destination and run `init` again.")
+    "Nothing was saved on this machine (any rclone remote created above "
+    "remains in rclone's config). Fix the Destination and run `carryon init` "
+    "again.")
 _JOINING_TAIL = (
-    "The pairing code was NOT spent: the blob is still in the Archive, "
-    "and the same code works once the Destination is fixed - run the "
-    "same `carryon init --join` again.")
+    "The pairing code was not used. Fix the Destination and run the same "
+    "`carryon init --join` command again.")
 _RECOVERING_TAIL = (
     "Nothing was stored and no config was written on this machine. Fix "
     "the Destination and run `carryon init --recover` again.")
@@ -213,10 +203,7 @@ def _confirm_reachable(dest: Destination, tail: str = _FRESH_TAIL) -> None:
     if why is None:
         return
     raise SystemExit(
-        f"{dest.describe()} did not pass the reachability probe: {why}.\n"
-        "carryon writes a few random bytes, reads them back and deletes "
-        "them, because a Destination that authenticates is not necessarily "
-        "one that works.\n" + tail)
+        f"{dest.describe()} failed the write/read/delete check: {why}.\n" + tail)
 
 
 def report(dest: Destination) -> None:
@@ -230,7 +217,7 @@ def report(dest: Destination) -> None:
     """
     skipped = destinations.probe_skipped(dest)
     if skipped is not None:
-        print(f"Destination not probed: {skipped}.")
+        print(f"Destination write check skipped: {skipped}.")
     else:
         print(f"Destination checked: write, read and delete work at "
               f"{dest.describe()}.")

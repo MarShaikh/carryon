@@ -67,9 +67,8 @@ def _acquire(fd: int, path: Path, *, typed: bool) -> None:
             if not typed:
                 raise HeldError(str(path)) from None
             raise SystemExit(
-                f"another carryon command is writing to the Archive and holds "
-                f"{printable(str(path))}; waited {TYPED_WAIT}s. Run this again when it has "
-                "finished - a push from a session end usually takes less than a minute."
+                f"another carryon process is writing to the Archive and holds "
+                f"{printable(str(path))} (waited {TYPED_WAIT}s); try again shortly."
             ) from None
         return
 
@@ -80,7 +79,7 @@ def _open(path: Path) -> int:
     try:
         fd = os.open(path, flags, 0o600)
     except OSError as exc:
-        raise SystemExit(f"{printable(str(path))}: carryon would not open its Archive lock "
+        raise SystemExit(f"{printable(str(path))}: cannot open lock file "
                          f"({fs.why_failed(exc)})") from exc
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)

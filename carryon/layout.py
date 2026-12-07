@@ -51,7 +51,7 @@ from pathlib import Path
 from carryon import setup
 from carryon.adapters import ADAPTERS
 from carryon.model import Adapter
-from carryon.text import printable
+from carryon.text import counted, printable
 
 
 @dataclass(frozen=True)
@@ -84,17 +84,17 @@ def _root_state(root: Path) -> tuple[str, str]:
     except (OSError, ValueError) as exc:  # ValueError: a NUL in the path, not a name at all
         if isinstance(exc, OSError) and exc.errno in {errno.ENOENT, errno.ENOTDIR}:
             return "absent", ""
-        return "other", f"this machine would not look at it ({_why(exc)})"
+        return "other", f"cannot inspect ({_why(exc)})"
     if stat.S_ISDIR(info.st_mode):
         return "dir", ""
-    return "other", "something that is not a directory stands here"
+    return "other", "not a directory"
 
 
 def _entries(root: Path) -> tuple[list[str], str]:
     try:
         return sorted(entry.name for entry in root.iterdir()), ""
     except OSError as exc:
-        return [], f"this machine would not list it ({_why(exc)})"
+        return [], f"cannot list directory ({_why(exc)})"
 
 
 def _declared_under(root: Path, home: Path, adapters: Mapping[str, Adapter]) -> set[str]:
@@ -143,28 +143,19 @@ def _agent(adapter: Adapter, home: Path, every: Mapping[str, Adapter],
 
 
 _DRIFT = (
-    "Unrecognised entries are not an error. They mean this agent has",
-    "something the adapter does not describe - usually a feature added",
-    "since it was written. Check whether it is worth carrying, then add",
-    "it to the adapter's items or exclude list so it stops being a",
-    "surprise. Nothing unrecognised is ever captured.",
+    "Unrecognised entries are never carried automatically. Check whether",
+    "any should be added to `carry` or the adapter.",
 )
 _DECLINING = (
     "",
-    "What is left behind is not a layout change and not a loss. A",
-    "Setup carries a capability, not what built it - the skill moves",
-    "and the test suite that proves it works stays, the same way an",
-    "exclude leaves something behind. It applies only to directories",
-    "an adapter declared for you; a path you named in `carry` is",
-    "carried as you named it.",
+    "Left-behind paths are development files (tests, caches) excluded",
+    "automatically from adapter trees. Paths added via `carry` are carried",
+    "whole.",
 )
 _BLOCKED = (
     "",
-    "An unreadable path is not a layout change and not an error here.",
-    "It means this machine would not answer about somewhere an agent",
-    "keeps its data, so nothing below it was checked - and a push or a",
-    "pull will meet the same path. Fix the permissions, or the link,",
-    "before migrating.",
+    "Unreadable paths could not be checked and will also be skipped on push",
+    "or pull. Fix their permissions or links before migrating.",
 )
 _PAD = " " * 23
 
@@ -198,10 +189,10 @@ def _agent_lines(key: str, agent: Agent, platform: str) -> list[str]:
     if agent.unreadable:
         lines.append(f"    unreadable       : {printable(agent.unreadable)}")
     if agent.listed:
-        lines += ([f"    unrecognised     : {len(agent.unknown)} entries",
+        lines += ([f"    unrecognised     : {counted(len(agent.unknown), 'entry', 'entries')}",
                    *(_PAD + printable(n) for n in agent.unknown)] if agent.unknown
                   else ["    unrecognised     : none"])
     if agent.declined:
-        lines += [f"    left behind      : {len(agent.declined)} development artifact(s)",
+        lines += [f"    left behind      : {counted(len(agent.declined), 'development artifact')}",
                   *(_PAD + printable(p) for p in agent.declined)]
     return [*lines, ""]

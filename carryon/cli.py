@@ -161,7 +161,7 @@ def cmd_hooks(args: argparse.Namespace) -> int:
 
 def _flags(parser: argparse.ArgumentParser, *names: str) -> None:
     """The flags many subcommands share, each with the help it has everywhere."""
-    helps = {"apply": "actually write (default: dry run)",
+    helps = {"apply": "write changes (default: dry run)",
              "agent": f"subset of: {', '.join(ADAPTERS)}",
              "category": f"subset of: {', '.join(CATEGORIES)}",
              "verbose": "list each file and folder behind the summary"}
@@ -175,9 +175,7 @@ def _flags(parser: argparse.ArgumentParser, *names: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="carryon",
-        description="Carry an AI coding agent's working life between machines: the Setup that "
-                    "makes an agent yours, and the History of what you did with it. carryon "
-                    "reports what it sees and encrypts what it carries.")
+        description="Carry an AI coding agent's Setup and History between machines, encrypted.")
     _ = parser.add_argument("--version", action="version", version=f"carryon {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -190,11 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
     _ = add("list", cmd_list, "show detected agents and what would be captured")
     _ = add("doctor", cmd_doctor, "check for layout changes: entries no adapter recognises")
     _init(add("init", cmd_init, "set up this machine: Destination, recovery key, config"))
-    _flags(add("push", cmd_push, "push this machine's Snapshot, encrypted: the Setup as one "
-                                      "sealed object, the History as changed Sessions only"),
+    _flags(add("push", cmd_push, "encrypt and push this machine's Setup and changed History"),
            "apply", "agent", "category", "verbose")
-    _pull(add("pull", cmd_pull, "lay the Archive down here: union the History, replace the "
-                                     "Setup after a backup"))
+    _pull(add("pull", cmd_pull, "pull the Archive here: union History, replace Setup after backup"))
     _sync(add("sync", cmd_sync, _SYNC[0], _SYNC[1]))
     _flags(add("status", cmd_status, _STATUS[0], _STATUS[1]), "verbose")
     res = add("resolve", cmd_resolve, _RESOLVE[0], _RESOLVE[1])
@@ -210,10 +206,9 @@ def build_parser() -> argparse.ArgumentParser:
     _flags(hks, "apply")
     hok = add("hook", cmd_hook, _HOOK[0], _HOOK[1])
     _ = hok.add_argument("event", choices=("session-end", "session-start"))
-    _ = add("pair", cmd_pair, "mint a one-time code that hands another machine the master "
-                                   "key, via the Destination")
-    _capture(add("capture", cmd_capture, "capture portable state into a directory"))
-    for name, helptext in (("encrypt", "encrypt any file before it crosses a network"),
+    _ = add("pair", cmd_pair, "create a one-time pairing code for another machine")
+    _capture(add("capture", cmd_capture, "write an unencrypted Setup to a local directory"))
+    for name, helptext in (("encrypt", "encrypt a file with a passphrase"),
                            ("decrypt", "decrypt a file encrypted by `carryon encrypt`")):
         crypt = add(name, cmd_crypt, helptext)
         _ = crypt.add_argument("file", type=PathArg("FILE", "file to read"))
@@ -230,33 +225,25 @@ def _init(ini: argparse.ArgumentParser) -> None:
     key_from = ini.add_mutually_exclusive_group()
     _ = key_from.add_argument(
         "--join", metavar="CODE",
-        help="pairing code from `carryon pair` on an already-paired machine. An existing "
-             "config's Destination and name are used, and the file is kept. With no config, or "
-             "a config that names no Destination, carryon asks for the Destination in a "
-             "terminal, and scripts pass --dest")
+        help="pairing code from `carryon pair` on a paired machine (keeps existing config if "
+             "present)")
     _ = key_from.add_argument(
         "--recover", action="store_true",
-        help="come back into an Archive with its recovery key, when no paired machine is left "
-             "to pair from: carryon asks for it at a prompt, never as an argument, and keeps it "
-             "only once it has opened the Archive's Index")
+        help="restore access to an Archive using its recovery key (prompted interactively)")
     _ = ini.add_argument("--machine", metavar="NAME", type=Spelled("--machine", optional=True),
                          help="this machine's name in the Archive (default: hostname)")
     _ = ini.add_argument(
         "--key-file", action="store_true",
-        help="keep the master key in ~/.carryon/master.key (mode 0600) rather than the OS "
-             "keychain, for a machine with no keyring, such as a server. Later commands find "
-             "the file on their own")
+        help="store the master key in ~/.carryon/master.key (mode 0600) instead of the OS "
+             "keychain")
 
 
 def _pull(pul: argparse.ArgumentParser) -> None:
     _ = pul.add_argument("--apply", action="store_true",
-                         help="actually write (default: dry run, shows the plan)")
+                         help="write changes (default: dry run)")
     _ = pul.add_argument(
         "--map", action="append", default=[], metavar="OLD=NEW", type=Spelled("--map"),
-        help="rewrite a path outside $HOME on the way in - both sides absolute, no '~'. "
-             "Repeatable; longest OLD wins. It is a plain substring replace over every value in "
-             "every restored Transcript and over the restored Setup, so it is refused unless it "
-             "names paths")
+        help="rewrite an absolute path outside $HOME on pull (repeatable; no '~')")
     _ = pul.add_argument("--force", action="store_true",
                          help="write through externally owned paths (dotfiles symlinks) instead "
                               "of skipping them")
@@ -267,7 +254,7 @@ def _pull(pul: argparse.ArgumentParser) -> None:
 
 def _sync(syn: argparse.ArgumentParser) -> None:
     _ = syn.add_argument("--apply", action="store_true",
-                         help="actually carry both halves (default: dry run)")
+                         help="write changes (default: dry run)")
     _ = syn.add_argument("--category", metavar="A,B",
                          help=f"subset of: {', '.join(CATEGORIES)}, or all (default: history)")
     _flags(syn, "verbose")
@@ -286,27 +273,19 @@ def _capture(cap: argparse.ArgumentParser) -> None:
 # (help, description) for the subcommands whose description is a paragraph.
 _SYNC = (
     "carry the History both ways: pull what the Archive has, then push what it lacks",
-    ("Pull first, then push, in one pass: pushing first would leave the Archive a round stale, so "
-    "the order is fixed. By default only the History moves; widening it is something you type "
-    "(--category all). What sync does not do: a Session extended on two machines at once is "
-    "never merged - the pull half keeps the local copy and files the Archive's under "
-    "~/.carryon/conflicts/, the push half skips it as divergent, and running sync again changes "
-    "nothing until a person decides."))
+    ("Pull what the Archive has, then push what it lacks. Moves History only by default; pass "
+    "--category all to include Setup. Diverged Sessions are not merged: the local copy is kept "
+    "and the Archive's copy is filed under ~/.carryon/conflicts/."))
 _STATUS = (
-    ("say what is out of step with the Archive, and which command closes it; reads only, moves "
-    "nothing"),
-    ("Compare this machine with the Archive's Index and say what to push, what to pull, and what "
-    "is filed and waiting, each with the command that closes it. It downloads no object and "
-    "moves nothing, so its answers are advice: the push or pull it suggests still makes its own "
-    "checks. Exits 0 whenever it could answer."))
+    "show what is out of step with the Archive without changing anything",
+    ("Compare this machine with the Archive's Index and list what to push, what to pull, and "
+    "what is filed in conflicts/. Reads the Index only without downloading objects or changing "
+    "files."))
 _RESOLVE = (
-    ("end a divergence in per-project memory once you have merged the Archive's filed copy by "
-    "hand"),
-    ("A pull that finds a memory file changed on both machines keeps the local copy and files "
-    "the Archive's under ~/.carryon/conflicts/<project>/. Merge it into the local copy, then "
-    "resolve that path: the filed copy becomes the file's Base, so the next push carries your "
-    "merge. With no paths, lists what is filed. Sessions have no Base and cannot be resolved "
-    "this way."))
+    "mark a merged per-project memory conflict as resolved",
+    ("After merging a filed memory copy from ~/.carryon/conflicts/<project>/ into the local "
+    "file, run resolve on the local path so the next push carries your merge. With no paths, "
+    "lists what is filed. Sessions cannot be resolved this way."))
 _HANDOVER = (
     "carry Codex Sessions over to Claude Code on this machine",
     ("Each Codex Session becomes a new Claude Code Session holding the conversation, which "
