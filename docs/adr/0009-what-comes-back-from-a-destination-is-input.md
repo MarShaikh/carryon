@@ -368,8 +368,9 @@ boundary rather than its instance.
 
 - `external.write_owned` is `fs.write_owned`.
 - `config.read_state_bytes` is `fs.read_state_bytes`.
-- `cli._named_path` is `arguments.named_path`. The parser reaches it through
-  the argparse converters `arguments.PathArg` (a path) and
-  `arguments.Spelled` (text that becomes a name elsewhere), so a subcommand
-  receives an argument that has already been through the door.
+- `cli._named_path` is `arguments.named_path`. The parser reaches the door
+  through two argparse converters: `arguments.PathArg` calls `named_path` for
+  a path, and `arguments.Spelled` calls `arguments.spelling` for text that
+  becomes a name elsewhere. A subcommand receives an argument that has
+  already been through the door.
 - `archive.tar_members` is `tars.tar_members`.

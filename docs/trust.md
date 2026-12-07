@@ -54,11 +54,6 @@ deleted from the Archive once it is used, but on a git Destination that delete
 is a commit, and the wrapped master key stays in the history for anyone who can
 clone the repository.
 
-An Archive pushed before the Setup was sealed holds it as a plaintext tree, and
-a pull refuses that tree by name. One full `carryon push --apply` replaces it
-with the sealed object and removes the plaintext files. On a git Destination
-they stay in the repository's history.
-
 ## The master key and the recovery key
 
 `init` on the first machine generates the master key and stores it in the OS

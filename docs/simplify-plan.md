@@ -71,6 +71,13 @@ a Setup. The Index revision high-water mark stays and is one int per
 Destination. Pushes keep writing every field 0.2.x reads (`main_path`,
 `main_size`, `main_sha256`, `SETUP.stamp`), so the format does not move.
 
+As built: a Session is verified by its main Transcript's `main_sha256`, not
+its `tree_hash`, because 0.2.x computed a Session's `tree_hash` from a second
+read of the files, which can differ from what was packed. Project memory is
+verified by `tree_hash` and a Setup by `stamp`. The casefold vouching stays,
+in `stored_setup._vouched`: a case-folding filesystem can hand a Setup back
+under another case. ADR-0002 has the amendment.
+
 ### 3. Validation at every use → parse once at five boundaries
 
 Most branches are `isinstance` checks on dict fields, repeated wherever the
@@ -149,6 +156,13 @@ def read(path: Path) -> bytes | Refused
 ```
 
 `Refused` carries the reason. Nothing raises across the seam.
+
+As built: the seam does not raise, but the names stayed. `fs.write_owned`
+(five parameters) returns the reason it would not write, or None; `owner_of`
+became `fs.held_by`; `fs.plan` still splits a batch of writes into those to
+do and those something else holds; and carryon's own files go through
+`fs.read_state_bytes` and `fs.write_state_bytes`. There is no `fs.write` or
+`fs.read`.
 
 ### 9. Guarding ~/.carryon by inode walk → by path plus key inode
 
@@ -234,7 +248,7 @@ landed before the first published version (#30). So these go:
 - `resolve`
 - **the Archive lock** (`lock.py`). It is an flock on `~/.carryon/archive.lock`,
   re-entrant within a process. A typed command waits `TYPED_WAIT` and then
-  refuses, naming the lock. The hook job gets `lock.Held`. It wraps every
+  refuses, naming the lock. The hook job gets `lock.HeldError`. It wraps every
   Archive write, including the one Index read-modify-seal, and it keeps doing
   so once PRs 2 and 3 replace push and pull.
 - **hooks** (`hooks.py`). `hooks install` and `uninstall` merge into

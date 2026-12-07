@@ -195,7 +195,8 @@ have no Base, so `resolve` still refuses a filed Session conflict by name.
 
 The checks that a fetched object is the one the Index names are one rule now:
 `history.verify` for a tree and `stored_setup.stale` for a Setup. That covers
-`_main_mismatch` above, its Session twin and the Setup's stamp check. A project
+`_main_mismatch` (the Session check), its project-memory twin
+`_residue_mismatch` above, and the Setup's stamp check. A project
 is checked by its `tree_hash`. A Session is checked by its main Transcript's
 `main_sha256` and not its `tree_hash`, because 0.2.x computed a Session's
 `tree_hash` from a second read of the files, which can differ from what was

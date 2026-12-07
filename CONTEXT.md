@@ -273,7 +273,7 @@ word about credentials any more)
 
 ## Flagged ambiguities
 
-**"Bundle"** appears throughout the current code and README meaning "a Setup".
+**"Bundle"** appeared throughout earlier code and the README meaning "a Setup".
 It is retired: a Snapshot is the whole, a Setup and a History are its parts.
 
 **"Scan"** meant two different things depending on where it ran. Since ADR-0014

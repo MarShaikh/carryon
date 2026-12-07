@@ -311,8 +311,10 @@ it is a far shorter list to read than every call site.
   `config.write_state_bytes` are `fs.state_write_path`, `fs.read_state_bytes`
   and `fs.write_state_bytes`.
 - `cli._named_path` is `arguments.named_path`, reached through the argparse
-  converters `arguments.PathArg` and `arguments.Spelled`. There is still one
-  door, and no subcommand normalises anything for itself.
+  converters: `arguments.PathArg` calls `named_path`, and `arguments.Spelled`
+  calls `arguments.spelling`, the half of the door that touches no
+  filesystem. There is still one door, and no subcommand normalises anything
+  for itself.
 - `capture.tree_files` is `setup.tree_files`, `history._listing` is the walk in
   `discovery`, and `destinations/base._local_keys` is
   `destinations/directory.DirectoryDestination._entries`.

@@ -35,7 +35,7 @@ carried whole.
 
 Some things are left out on purpose: caches, telemetry, live run state, prompt
 recall (`history.jsonl`), and machine identity (`~/.claude.json`). Each one,
-and the reason for it, is in the adapter under `carryon/adapters/`.
+and the reason for it, is in its Adapter in `carryon/adapters.py`.
 `carryon doctor` reports anything in an agent's directory that no adapter
 recognises, which is how a vendor's layout change gets noticed.
 
