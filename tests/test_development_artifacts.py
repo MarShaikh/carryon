@@ -22,7 +22,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon.manifest import to_json  # noqa: E402
-from carryon import capture, config, development, layout, sync  # noqa: E402
+from carryon import capture, config, development, layout  # noqa: E402
+from carryon.commands import common  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from tests import capturing  # noqa: E402
@@ -63,7 +64,7 @@ def with_config(home, **cfg_kw):
     """The EFFECTIVE Adapters - excludes applied, handpicked paths added - which is what push
     and capture both read."""
     cfg = dataclasses.replace(Config.default(), **cfg_kw)
-    return sync._effective_adapters(cfg, home)
+    return common.effective_adapters(cfg, home)
 
 
 # --- the rule itself --------------------------------------------------------

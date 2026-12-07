@@ -39,7 +39,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, crypto, keyring, sync  # noqa: E402
+from carryon import archive, config, crypto, keyring  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
@@ -63,8 +64,8 @@ def honest_machine(tmp_path, capsys):
     """machine-a, initialised and having pushed a Setup with the key held."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(archive_root(tmp_path))
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     capsys.readouterr()
     return home_a, dest_spec
 
@@ -74,10 +75,10 @@ def join_machine(tmp_path, home_a, dest_spec, capsys, machine="machine-b"):
     over: a one-time code minted by `carryon pair` and typed into
     `carryon init --join` (ADR-0005). No key is copied behind the CLI's back,
     because what the pairing carries is exactly what is under test."""
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = PAIR_CODE.search(capsys.readouterr().out).group(1)
     home_b = build_home_b(tmp_path)
-    assert sync.init(ns(dest=dest_spec, join=code, machine=machine),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine=machine),
                      home_b) == 0
     capsys.readouterr()
     return home_b
@@ -126,7 +127,7 @@ def test_deleting_the_index_does_not_downgrade_a_paired_machines_pull(
     plant_setup(tmp_path, "machine-a")
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
 
     assert "Index" in str(exc.value)
     assert not (home_b / ".claude" / "settings.json").exists(), \
@@ -145,7 +146,7 @@ def test_deleting_the_index_does_not_downgrade_the_pushers_own_pull(
     plant_setup(tmp_path, "machine-a")
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True), home_a)
+        pull_cmd.run(ns(apply=True), home_a)
 
     assert "Index" in str(exc.value)
     assert (home_a / ".claude" / "settings.json").read_text() == \
@@ -160,7 +161,7 @@ def test_a_deleted_index_is_refused_in_a_dry_run_too(tmp_path, capsys):
     plant_setup(tmp_path, "machine-a")
 
     with pytest.raises(SystemExit):
-        sync.pull(ns(apply=False), home_a)
+        pull_cmd.run(ns(apply=False), home_a)
 
 
 def test_a_deleted_index_refuses_a_push_rather_than_reseal_an_empty_one(
@@ -182,7 +183,7 @@ def test_a_deleted_index_refuses_a_push_rather_than_reseal_an_empty_one(
     plant_setup(tmp_path, "machine-a")
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a)
+        push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a)
 
     assert ("the Archive has no Index at carryon/index.enc, but this machine "
             "read one there at revision 1, so it has been deleted at the "
@@ -201,13 +202,13 @@ def test_a_push_that_changed_nothing_still_remembers_reading_the_index(
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
 
-    assert sync.push(ns(apply=True, category="history"), home_b) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_b) == 0
     capsys.readouterr()
 
     index_path(tmp_path).unlink()
     plant_setup(tmp_path, "machine-a")
     with pytest.raises(SystemExit):
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
     assert not (home_b / ".claude" / "settings.json").exists()
 
 
@@ -244,7 +245,7 @@ def test_pairing_writes_the_anchor_an_unpushed_archive_has_none_of(
     """
     home_a = build_home_a(tmp_path)
     dest_spec = str(archive_root(tmp_path))
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
     dest = DirectoryDestination(archive_root(tmp_path))
     assert dest.read(archive.INDEX_KEY) is None, \
         "init wrote an Index, so this is not the no-anchor case"
@@ -257,7 +258,7 @@ def test_pairing_writes_the_anchor_an_unpushed_archive_has_none_of(
     index_path(tmp_path).unlink()
     plant_setup(tmp_path, "machine-a")
     with pytest.raises(SystemExit):
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
     assert not (home_b / ".claude" / "settings.json").exists()
 
 
@@ -287,8 +288,8 @@ def test_an_archive_with_no_index_restores_nothing_and_says_why(tmp_path,
     """
     home_a = build_home_a(tmp_path)
     dest_spec = str(archive_root(tmp_path))
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="config"), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="config"), home_a) == 0
     index_path(tmp_path).unlink()   # the one route left to this Archive
 
     home_b = build_home_b(tmp_path)
@@ -302,7 +303,7 @@ def test_an_archive_with_no_index_restores_nothing_and_says_why(tmp_path,
     config.save(cfg, home_b)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert not (home_b / ".claude" / "settings.json").exists(), \
@@ -372,7 +373,7 @@ def test_a_pull_over_a_misshapen_index_is_a_sentence_not_a_traceback(
                 "projects": {}, "setups": {}})
 
     with pytest.raises(SystemExit):
-        sync.pull(ns(apply=True), home_a)
+        pull_cmd.run(ns(apply=True), home_a)
 
 
 def test_a_push_over_a_misshapen_index_is_a_sentence_not_a_traceback(
@@ -384,7 +385,7 @@ def test_a_push_over_a_misshapen_index_is_a_sentence_not_a_traceback(
                 "projects": ["cwd"], "setups": {}})
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home_a)
+        push_cmd.run(ns(apply=True), home_a)
 
     assert "projects" in str(exc.value)
 

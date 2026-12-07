@@ -39,7 +39,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from tests.hostile_archive import record_revision  # noqa: E402
 from carryon import state  # noqa: E402
-from carryon import archive, config, crypto, destinations, keyring, rekey, sync  # noqa: E402
+from carryon import archive, config, crypto, destinations, keyring, rekey  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon import stored_setup as ss  # noqa: E402
 from carryon.model import SETUP_CATEGORIES, machine_name_refusal  # noqa: E402
 from carryon import manifest as mf  # noqa: E402
@@ -71,7 +72,7 @@ def test_absolute_src_is_not_written(tmp_path, paired, capsys):
                  [item(str(landing), "claude/settings.json")])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not landing.exists(), "an absolute src wrote outside $HOME"
@@ -85,7 +86,7 @@ def test_src_climbing_out_of_home_is_not_written(tmp_path, paired, capsys):
                  [item("../outside/evil.txt", "claude/settings.json")])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not landing.exists(), "'..' in src escaped $HOME"
@@ -100,7 +101,7 @@ def test_src_pointing_into_carryons_own_state_is_not_written(paired, capsys):
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
     before = (paired.home_b / ".carryon" / "master.key").read_bytes()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / "master.key").read_bytes() == before
@@ -119,7 +120,7 @@ def test_dst_climbing_out_of_the_staging_dir_reads_nothing(paired, capsys):
                  [item("leak.txt", "../" * 40 + str(secret).lstrip("/"))])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not (paired.home_b / "leak.txt").exists()
@@ -135,7 +136,7 @@ def test_absolute_dst_reads_nothing(paired, capsys):
                  [item("leak.txt", str(secret))])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not (paired.home_b / "leak.txt").exists()
@@ -153,7 +154,7 @@ def test_a_refused_item_does_not_stop_the_rest_of_the_setup(
     ])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     capsys.readouterr()
 
     assert (paired.home_b / ".claude" / "CLAUDE.md").read_text() == \
@@ -172,7 +173,7 @@ def test_a_planted_machine_cannot_win_on_a_forged_timestamp(paired, capsys):
                  captured_at="9999-12-31T23:59:59Z",
                  files={"claude/settings.json": EVIL_SETTINGS})
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".claude" / "settings.json").read_text() == \
@@ -186,8 +187,8 @@ def test_a_planted_machine_alone_is_not_restored(tmp_path, capsys):
     rather than let the attacker's timestamp decide."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     # a keyless Setup push records nothing in the Index (ADR-0004); simulate
     # that Archive by removing the Index the keyed push wrote
     (tmp_path / "archive" / "carryon" / "index.enc").unlink()
@@ -199,7 +200,7 @@ def test_a_planted_machine_alone_is_not_restored(tmp_path, capsys):
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
 
     # 2: the Archive holds a Setup and carryon would use none of it.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert not (home_b / ".claude" / "settings.json").exists(), \
@@ -215,11 +216,11 @@ def test_an_honest_setup_restores_and_the_report_names_both_sides(
     """The regression guard: none of the above may be bought by breaking the
     restore. The report shows source and target, so an exfiltration attempt
     is visible in the dry run instead of reading as a normal write."""
-    assert sync.pull(ns(apply=False, verbose=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=False, verbose=True), paired.home_b) == 0
     dry = capsys.readouterr().out
     assert not (paired.home_b / ".claude" / "settings.json").exists()
 
-    assert sync.pull(ns(apply=True, verbose=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, verbose=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     claude = paired.home_b / ".claude"
@@ -277,9 +278,9 @@ def test_a_full_push_leaves_no_home_path_anywhere_in_the_archive(
     got there, so this walks the whole Archive instead."""
     home = build_home_c(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-c"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-c"), home)
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     capsys.readouterr()
 
     assert archive_plaintext_containing(dest_root, str(home)) == [], \
@@ -304,13 +305,13 @@ def test_a_partial_push_leaves_no_home_path_anywhere_in_the_archive(
     push left - two different pieces of code putting those files up."""
     home = build_home_c(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-c"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-c"), home)
 
-    assert sync.push(ns(apply=True, category="capability"), home) == 0
+    assert push_cmd.run(ns(apply=True, category="capability"), home) == 0
     assert archive_plaintext_containing(dest_root, str(home)) == [], \
         "the first partial push named this machine's home"
 
-    assert sync.push(ns(apply=True, category="capability"), home) == 0
+    assert push_cmd.run(ns(apply=True, category="capability"), home) == 0
     capsys.readouterr()
 
     assert archive_plaintext_containing(dest_root, str(home)) == [], \
@@ -332,7 +333,7 @@ def test_a_setup_named_after_this_machine_cannot_win_on_a_forged_timestamp(
                  captured_at="9999-12-31T23:59:59Z",
                  files={"claude/settings.json": EVIL_SETTINGS})
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".claude" / "settings.json").read_text() == \
@@ -347,8 +348,8 @@ def test_an_unvouched_setup_named_after_this_machine_does_not_break_the_tie(
     must not smuggle it past that."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     (tmp_path / "archive" / "carryon" / "index.enc").unlink()
     author_setup(tmp_path / "archive", "machine-b",
                  [item(".claude/settings.json", "claude/settings.json")],
@@ -357,7 +358,7 @@ def test_an_unvouched_setup_named_after_this_machine_does_not_break_the_tie(
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
 
     assert not (home_b / ".claude" / "settings.json").exists(), \
@@ -388,7 +389,7 @@ def test_a_case_variant_of_carryons_own_state_is_not_written(paired, capsys):
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
     before = (paired.home_b / ".carryon" / "master.key").read_bytes()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / "master.key").read_bytes() == before
@@ -404,7 +405,7 @@ def test_a_case_variant_of_carryons_config_is_not_written(paired, capsys):
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
     before = (paired.home_b / ".carryon" / "config.json").read_bytes()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     capsys.readouterr()
 
     assert (paired.home_b / ".carryon" / "config.json").read_bytes() == before
@@ -421,7 +422,7 @@ def test_a_src_no_adapter_declares_is_not_written(paired, capsys):
     ])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not (paired.home_b / ".zshrc").exists()
@@ -441,7 +442,7 @@ def test_force_does_not_turn_an_undeclared_src_into_a_write_anywhere(
                  [item("mnt/evil.sh", "claude/settings.json")])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     capsys.readouterr()
 
     assert not (outside / "evil.sh").exists(), "--force wrote outside $HOME"
@@ -457,7 +458,7 @@ def test_force_still_writes_through_a_dotfiles_link_for_a_declared_path(
     (paired.home_b / ".claude" / "CLAUDE.md").symlink_to(
         dotfiles / "CLAUDE.md")
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     capsys.readouterr()
 
     assert (dotfiles / "CLAUDE.md").read_text() == GOOD_CLAUDE_MD
@@ -498,7 +499,7 @@ def test_a_missing_packed_file_is_named_rather_than_silently_dropped(
     # the MANIFEST item's, not the authentication tag's
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert "claude/CLAUDE.md" in out
@@ -529,7 +530,7 @@ def test_a_pre_sealing_setup_tree_is_named_and_does_not_abort_the_pull(
     legacy.mkdir(parents=True)
     (legacy / "settings.json").write_text(EVIL_SETTINGS)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 2
     out = capsys.readouterr().out
 
     assert "machine-a" in out, "the pre-sealing tree is not named at all"
@@ -550,10 +551,10 @@ def test_a_machine_name_no_destination_key_can_hold_is_skipped_not_fatal(
     the Destination could trigger at will."""
     evil = "carryon/setups/back\\slash.tar.enc"
     real = destinations.from_spec(paired.dest_spec, paired.home_b)
-    monkeypatch.setattr(sync.destinations, "from_spec",
+    monkeypatch.setattr(destinations, "from_spec",
                         lambda spec, home: ListsOneExtraKey(real, evil))
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0, \
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0, \
         "a machine name carryon cannot even ask for aborted the pull"
     out = capsys.readouterr().out
 
@@ -590,7 +591,7 @@ def test_every_manifest_item_is_either_written_or_refused(tmp_path, paired):
         item(".claude/commands", "claude/commands", kind="tree"),  # emptied
     ])
 
-    adapters = sync._effective_adapters(config.load(paired.home_b), paired.home_b)
+    adapters = common.effective_adapters(config.load(paired.home_b), paired.home_b)
     writes, refused = ss.writes(mf.parse(json.dumps(doc).encode()), stored,
                                           paired.home_b, adapters, SETUP_CATEGORIES)
 
@@ -631,9 +632,9 @@ def test_a_symlinked_home_is_still_neutralised(tmp_path, capsys):
     home travels into MANIFEST.json and RESTORE.md."""
     home, real = build_home_d(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-d"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-d"), home)
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     capsys.readouterr()
 
     assert archive_plaintext_containing(dest_root, str(real)) == [], \
@@ -654,9 +655,9 @@ def test_a_path_outside_home_is_withheld_from_the_archive(tmp_path, capsys):
     (claude / "skills" / "ops").symlink_to(shared)
     (claude / "settings.json").write_text(GOOD_SETTINGS)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-e"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-e"), home)
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     capsys.readouterr()
 
     assert archive_plaintext_containing(dest_root, str(shared)) == [], \
@@ -723,9 +724,9 @@ def test_a_captured_files_content_names_no_home(tmp_path, capsys):
         json.dumps({"hooks": {"Stop": f"{home}/bin/notify"}}))
     (claude / "CLAUDE.md").write_text(f"Notes live in {home}/notes.\n")
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-h"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-h"), home)
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     capsys.readouterr()
 
     assert archive_plaintext_containing(dest_root, str(home)) == [], \
@@ -747,9 +748,9 @@ def test_a_file_that_is_not_utf8_does_not_carry_the_home_into_the_archive(
     (skill / "notes.bin").write_bytes(
         b"\xff\xfe" + f"cache lives at {home}/.cache\n".encode())
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-n"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-n"), home)
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     out = capsys.readouterr().out
 
     assert archive_plaintext_containing(dest_root, str(home)) == [], \
@@ -770,14 +771,14 @@ def test_a_restored_setup_expands_the_home_against_this_machine(
     (claude / "settings.json").write_text(GOOD_SETTINGS)
     (claude / "CLAUDE.md").write_text(f"Notes live in {home_a}/notes.\n")
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-i"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-i"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     home_b = (tmp_path / "home_j").resolve()
     (home_b / ".claude").mkdir(parents=True)
     link_home(home_b, dest_spec, "machine-j", master_from=home_a)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     capsys.readouterr()
 
     assert (home_b / ".claude" / "CLAUDE.md").read_text() == \
@@ -794,17 +795,17 @@ def test_push_refuses_against_a_rolled_back_index(tmp_path, capsys):
     cannot forge."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     index_path = tmp_path / "archive" / "carryon" / "index.enc"
     stale = index_path.read_bytes()
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     index_path.write_bytes(stale)  # the rollback
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a)
+        push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a)
     assert "rolled back" in str(exc.value) or "rollback" in str(exc.value)
     assert index_path.read_bytes() == stale, "push wrote over the stale Index"
 
@@ -850,8 +851,8 @@ def test_an_older_authentic_session_object_is_refused(tmp_path, capsys):
     already carries the hash that settles it."""
     home_a = build_home_with_a_session(tmp_path, "home_s")
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
 
     dest_root = tmp_path / "archive"
     objects = sorted((dest_root / "carryon" / "sessions").iterdir())
@@ -864,13 +865,13 @@ def test_an_older_authentic_session_object_is_refused(tmp_path, capsys):
     main.write_text(main.read_text()
                     + jline({"cwd": str(home_a / "code" / "app"),
                              "type": "user", "text": "second"}))
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     objects[0].write_bytes(stale)          # the rollback, still authentic
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     # 2, as for a replayed project memory: one rule for both (ADR-0012).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     landed = (home_b / ".claude" / "projects"
@@ -887,27 +888,27 @@ def test_a_file_deleted_here_leaves_the_stored_setup_on_a_partial_push(paired, c
     """A partial push replaces the records of the categories it carried, and the files those
     records held go with them. Kept, a command deleted here would ride along in every later
     seal and come back on the next machine's pull."""
-    commands = paired.home_a / ".claude" / "commands"
-    (commands / "old.md").write_text("A command this machine later deletes.\n")
-    assert sync.push(ns(apply=True), paired.home_a) == 0
+    folder = paired.home_a / ".claude" / "commands"
+    (folder / "old.md").write_text("A command this machine later deletes.\n")
+    assert push_cmd.run(ns(apply=True), paired.home_a) == 0
     assert (reread_setup(paired.dest_root, "machine-a") / "claude/commands/old.md").is_file()
 
-    (commands / "old.md").unlink()
-    assert sync.push(ns(apply=True, category="capability"), paired.home_a) == 0
+    (folder / "old.md").unlink()
+    assert push_cmd.run(ns(apply=True, category="capability"), paired.home_a) == 0
     stored = reread_setup(paired.dest_root, "machine-a")
     assert not (stored / "claude/commands/old.md").exists(), \
         "a file deleted here was sealed again by the partial push"
     assert (stored / "claude/commands/ship.md").is_file(), "the file still here is kept"
     assert (stored / "claude/CLAUDE.md").is_file(), "an item the push did not carry is kept"
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     capsys.readouterr()
     assert not (paired.home_b / ".claude/commands/old.md").exists()
     assert (paired.home_b / ".claude/commands/ship.md").read_text() == GOOD_COMMAND
 
 
 def _writes(paired, items, stored):
-    adapters = sync._effective_adapters(config.load(paired.home_b), paired.home_b)
+    adapters = common.effective_adapters(config.load(paired.home_b), paired.home_b)
     return ss.writes(mf.parse(json.dumps(manifest(items)).encode()), stored, paired.home_b,
                      adapters, SETUP_CATEGORIES)
 

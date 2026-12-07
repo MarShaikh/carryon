@@ -86,7 +86,7 @@ ARGUMENTS_WHOSE_MEANING_IS_SETTLED_ELSEWHERE = {
                          "before the key is minted or a pairing blob burnt, "
                          "and by model.parse_config on every load and save",
     ("pull", "map"): "a rewrite rule over text inside restored Transcripts, "
-                     "never opened - sync._parse_maps, rekey.map_refusal",
+                     "never opened - commands.common.parse_maps, rekey.map_refusal",
 }
 
 # The entry above used to name sync._machine_name_refusal, which has exactly
@@ -109,14 +109,14 @@ MEANS_SOMETHING_ELSE = [
 # Neither: settled entirely by a door of its own, which is already a sentence.
 ARGUMENTS_THAT_ARE_NOT_TEXT_AT_ALL = {
     ("capture", "apply"): "a flag",
-    ("capture", "agent"): "a subset of a known set - sync._subset, the one parser",
-    ("capture", "category"): "a subset of a known set - sync._subset, the one parser",
+    ("capture", "agent"): "a subset of a known set - commands.common.subset, the one parser",
+    ("capture", "category"): "a subset of a known set - commands.common.subset, the one parser",
     ("push", "apply"): "a flag",
-    ("push", "agent"): "a subset of a known set - sync._subset, the one parser",
-    ("push", "category"): "a subset of a known set - sync._subset, the one parser",
+    ("push", "agent"): "a subset of a known set - commands.common.subset, the one parser",
+    ("push", "category"): "a subset of a known set - commands.common.subset, the one parser",
     ("pull", "apply"): "a flag",
     ("pull", "force"): "a flag",
-    ("pull", "category"): "a subset of a known set - sync._subset, the one parser",
+    ("pull", "category"): "a subset of a known set - commands.common.subset, the one parser",
     ("sync", "apply"): "a flag",
     ("resolve", "apply"): "a flag",
     ("status", "verbose"): "a flag",
@@ -124,8 +124,8 @@ ARGUMENTS_THAT_ARE_NOT_TEXT_AT_ALL = {
     ("pull", "verbose"): "a flag",
     ("sync", "verbose"): "a flag",
     ("capture", "verbose"): "a flag",
-    ("sync", "category"): "a subset of a known set - sync._subset, the one parser",
-    ("init", "join"): "a pairing code - sync.parse_pairing_code, which admits "
+    ("sync", "category"): "a subset of a known set - commands.common.subset, the one parser",
+    ("init", "join"): "a pairing code - pairing.parse_pairing_code, which admits "
                       "16 characters from one alphabet and is a stricter door "
                       "than this one",
     ("init", "recover"): "a flag - the recovery key it stands for is asked "

@@ -44,7 +44,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state, tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations, entries,  # noqa: E402
-                     keyring, sync)
+                     keyring)
+from carryon.commands import init as init_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 
 GOOD_SETTINGS = '{"model": "opus"}'
@@ -446,8 +447,8 @@ def paired(tmp_path):
     """
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     return types.SimpleNamespace(home_a=home_a, home_b=home_b,

@@ -57,7 +57,12 @@ import stat
 import sys
 
 from . import (fs, __version__, capture, config, crypto, handover,
-               hooks, layout, resolve, setup, status, sync)
+               hooks, layout, resolve, setup, status)
+from .commands import common as command_common
+from .commands import init as init_command
+from .commands import pair as pair_command
+from .commands import pull as pull_command
+from .commands import push as push_command
 # No HOME here on purpose: it is bound at import in adapters/__init__, and
 # every command below asks pathlib.Path.home() for itself instead.
 from .adapters import ADAPTERS, is_installed
@@ -67,7 +72,7 @@ from .destinations import SPEC_FORMS
 from .text import printable
 
 
-# Subset flags (--agent, --category) are parsed by sync._subset, the one
+# Subset flags (--agent, --category) are parsed by commands.common.subset, the one
 # parser. A near-twin lived here and the two disagreed about what 'all'
 # expands to - the full set including history, which capture rightly
 # refuses - so `capture --category all` raised over a category the user
@@ -97,7 +102,7 @@ def _why(exc) -> str:
 def _refuse(flag, value, why):
     """A refusal naming the argument and the spelling the user gave it.
 
-    `repr` of the value, the way `sync._parse_maps` already names a bad
+    `repr` of the value, the way `commands.common.parse_maps` already names a bad
     `--map`: the difference between an empty argument and a missing one, or
     between a path and a path with a trailing space, is invisible otherwise -
     and these refusals exist to tell somebody which of the things they typed
@@ -343,7 +348,7 @@ def cmd_list(args) -> int:
     should answer the same way `doctor` does (adapters.present).
     """
     home = pathlib.Path.home()
-    effective = sync._effective_adapters(config.load(home), home)
+    effective = command_common.effective_adapters(config.load(home), home)
     print("Agents detected on this machine:\n")
     for key, adapter in effective.items():
         installed = key not in ADAPTERS or is_installed(key, home)
@@ -432,7 +437,7 @@ def cmd_doctor(args) -> int:
     actually produces.
     """
     home = pathlib.Path.home()
-    effective = sync._effective_adapters(config.load(home), home)
+    effective = command_common.effective_adapters(config.load(home), home)
     print(layout.format_report(layout.inspect(home, adapters=effective)))
     return 0
 
@@ -451,22 +456,22 @@ def cmd_init(args) -> int:
     args.dest = _spelling(args.dest, "--dest") if args.dest else args.dest
     args.machine = (_spelling(args.machine, "--machine") if args.machine
                     else args.machine)
-    return sync.init(args, pathlib.Path.home())
+    return init_command.run(args, pathlib.Path.home())
 
 
 def cmd_push(args) -> int:
-    return sync.push(args, pathlib.Path.home())
+    return push_command.run(args, pathlib.Path.home())
 
 
 def cmd_pull(args) -> int:
     """Lay the Archive down here.
 
-    What a `--map` MEANS is settled in sync._parse_maps rather than here,
+    What a `--map` MEANS is settled in commands.common.parse_maps rather than here,
     which is the one function every pull takes its maps from - before the
     Destination is opened and before a byte of History is read, because the
     rewrite it drives runs inside the loop that writes and a refusal from
     there would land on a $HOME that is already half re-keyed. It was asked
-    here instead, so `sync.pull` called any other way - by this project's own
+    here instead, so `commands.pull` called any other way - by this project's own
     suites, or by whatever command pulls next - never asked it at all.
 
     The string half is asked here and is not a second door: `_parse_maps`
@@ -477,7 +482,7 @@ def cmd_pull(args) -> int:
     the text of every restored Transcript.
     """
     args.map = [_spelling(raw, "--map") for raw in args.map]
-    return sync.pull(args, pathlib.Path.home())
+    return pull_command.run(args, pathlib.Path.home())
 
 
 def cmd_resolve(args) -> int:
@@ -508,11 +513,11 @@ def cmd_hooks(args) -> int:
 
 
 def cmd_pair(args) -> int:
-    return sync.pair(args, pathlib.Path.home())
+    return pair_command.run(args, pathlib.Path.home())
 
 
 def cmd_sync(args) -> int:
-    return sync.sync(args, pathlib.Path.home())
+    return pull_command.sync(args, pathlib.Path.home())
 
 
 def cmd_status(args) -> int:
@@ -542,18 +547,16 @@ def cmd_capture(args) -> int:
     all, so the two described different Setups - a file the user had excluded
     was left out of the Archive and written in the clear here, under a scan
     verdict that cannot see an opaque token, while a path the user carries by
-    hand was in the Archive and missing from this directory. The registry is
-    swapped in place because the engine reads it as a module global and knows
-    about no caller (sync's docstring says why).
+    hand was in the Archive and missing from this directory.
     """
     home = pathlib.Path.home()
     out = _named_path(args.out, "--out", DIR_TO_MAKE, home)
     archive = _named_path(args.archive, "--archive", FILE_TO_MAKE, home)
-    effective = sync._effective_adapters(config.load(home), home)
+    effective = command_common.effective_adapters(config.load(home), home)
     # None means every category capture takes (the Setup ones - the engine refuses history
     # by name), which is why 'all' maps to None in the parser.
-    agents = sync._subset(args.agent, effective, "agent")
-    categories = sync._subset(args.category, CATEGORIES, "category")
+    agents = command_common.subset(args.agent, effective, "agent")
+    categories = command_common.subset(args.category, CATEGORIES, "category")
     choice = setup.Choice(effective, frozenset(categories or SETUP_CATEGORIES),
                           None if agents is None else frozenset(agents), verbose=args.verbose)
     return capture.run(out, archive, home, choice, apply=args.apply)

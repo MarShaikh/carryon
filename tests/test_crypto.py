@@ -285,7 +285,7 @@ def test_unwrap_key_with_the_wrong_secret_never_yields_the_master_key():
     The wrapped blob is unauthenticated on purpose (ADR-0005: the joining
     machine has nothing to check a tag with), so the padding of a wrong
     passphrase validates by luck about once in 256 and openssl returns
-    garbage with status 0. That is precisely why sync._pairing_payload
+    garbage with status 0. That is precisely why pairing.read_payload
     proves a code opened a blob by parsing what came out of it, and why this
     asserts the same thing rather than the exit code.
     """

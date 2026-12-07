@@ -22,7 +22,9 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon.manifest import Manifest  # noqa: E402
-from carryon import archive, cli, config, keyring, rekey, restore, sync  # noqa: E402
+from carryon import pairing  # noqa: E402
+from carryon import archive, cli, config, keyring, rekey, restore  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 # The one helper this suite borrows: since ADR-0014 there is no stored Setup to
@@ -174,8 +176,8 @@ def pushed(tmp_path):
     """home_a initialised and fully pushed to a directory Destination."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     return home_a, dest_spec
 
 
@@ -187,7 +189,7 @@ def test_init_writes_config_and_shows_the_recovery_key_once(tmp_path, capsys):
     home.mkdir()
     dest_spec = str(tmp_path / "archive")
 
-    assert sync.init(ns(dest=dest_spec, machine="laptop"), home) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="laptop"), home) == 0
 
     cfg = config.load(home)
     assert cfg.destination == dest_spec
@@ -205,7 +207,7 @@ def test_init_without_dest_and_no_candidates_asks_for_dest(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(), home)
+        init_cmd.run(ns(), home)
     assert "--dest" in str(exc.value)
 
 
@@ -216,7 +218,7 @@ def test_join_requires_dest(tmp_path):
     # settled now (ADR-0011: the dialogue must not run for a typo), and
     # what this pins is the --dest refusal rather than the code check.
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join="AAAAAA-AAAAAAAAAA"), home)
+        init_cmd.run(ns(join="AAAAAA-AAAAAAAAAA"), home)
     assert "--dest" in str(exc.value)
 
 
@@ -224,10 +226,10 @@ def test_pair_then_join_hands_over_the_master_key(tmp_path, capsys):
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
     capsys.readouterr()
 
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     out = capsys.readouterr().out
     code = re.search(PAIR_CODE, out).group(1)
     assert "24" in out, "the code's 24h expiry is stated"
@@ -237,7 +239,7 @@ def test_pair_then_join_hands_over_the_master_key(tmp_path, capsys):
 
     home_b = tmp_path / "home_b"
     home_b.mkdir()
-    assert sync.init(ns(dest=dest_spec, join=code, machine="machine-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"),
                      home_b) == 0
     out = capsys.readouterr().out
     assert not re.search(RECOVERY_KEY, out), "join mints no new recovery key"
@@ -252,17 +254,17 @@ def test_join_rejects_an_expired_pairing_code(tmp_path, capsys, monkeypatch):
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    sync.pair(ns(), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    pair_cmd.run(ns(), home_a)
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     real_now = time.time()
-    monkeypatch.setattr(sync.time, "time",
-                        lambda: real_now + sync.PAIRING_TTL_SECONDS + 60)
+    monkeypatch.setattr(time, "time",
+                        lambda: real_now + pairing.PAIRING_TTL_SECONDS + 60)
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
     assert "expired" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None, \
         "an expired code hands over nothing"
@@ -278,8 +280,8 @@ def test_a_join_whose_blob_the_filesystem_keeps_says_the_code_is_still_live(
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    sync.pair(ns(), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    pair_cmd.run(ns(), home_a)
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
     pair_dir = tmp_path / "archive" / "carryon" / "pair"
     pair_dir.chmod(0o500)
@@ -287,7 +289,7 @@ def test_a_join_whose_blob_the_filesystem_keeps_says_the_code_is_still_live(
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     try:
-        assert sync.init(ns(dest=dest_spec, join=code, machine="machine-b"),
+        assert init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"),
                          home_b) == 0
         out = capsys.readouterr().out
     finally:
@@ -316,7 +318,7 @@ def test_push_twice_uploads_zero_session_objects_the_second_time(
 
     before = {k: dest.read(k) for k in session_keys + project_keys}
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pushed[0]) == 0
+    assert push_cmd.run(ns(apply=True), pushed[0]) == 0
     out = capsys.readouterr().out
 
     assert dest.list("carryon/sessions/") == session_keys
@@ -339,14 +341,14 @@ def test_pull_then_push_from_the_other_machine_uploads_nothing(
     home_b = tmp_path / "home_b_mirror"
     home_b.mkdir()
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
 
     session_keys = dest.list("carryon/sessions/")
     project_keys = dest.list("carryon/projects/")
     before = {k: dest.read(k) for k in session_keys + project_keys}
 
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
     assert dest.list("carryon/sessions/") == session_keys
     # encryption is salted, so byte-identical objects prove nothing was
@@ -357,7 +359,7 @@ def test_pull_then_push_from_the_other_machine_uploads_nothing(
 
     # and the first machine still agrees: its next push is a no-op too
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     out = capsys.readouterr().out
     assert ("History: 0 Sessions pushed (4 unchanged), "
             "0 project memories pushed (1 unchanged)") in out
@@ -366,7 +368,7 @@ def test_pull_then_push_from_the_other_machine_uploads_nothing(
     # pull is incremental across machines for the same reason: a second pull
     # on B recognises the residue it already holds and skips the download
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
     assert "  residue  " not in out
     assert "4 unchanged" in out
@@ -398,7 +400,7 @@ def test_partial_category_push_keeps_the_stored_manifest_whole(
 
     (home_a / ".claude" / "settings.json").write_text('{"model": "sonnet"}')
     capsys.readouterr()
-    assert sync.push(ns(apply=True, category="config"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), home_a) == 0
 
     srcs, stored = stored_srcs()
     assert ".claude/CLAUDE.md" in srcs, \
@@ -410,7 +412,7 @@ def test_partial_category_push_keeps_the_stored_manifest_whole(
     home_b = tmp_path / "home_b_partial"
     home_b.mkdir()
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert (home_b / ".claude" / "CLAUDE.md").read_text() == \
         "Global instructions.\n"
     assert (home_b / ".claude" / "settings.json").read_text() == \
@@ -439,13 +441,13 @@ def test_a_keyless_setup_push_refuses_and_names_both_cures(tmp_path, capsys):
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     (home / ".carryon" / "master.key").unlink()
     assert keyring.fetch_master(home=home) is None
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), home)
+        push_cmd.run(ns(apply=True, category="config"), home)
 
     refusal = str(exc.value)
     assert "carryon init" in refusal, "the refusal does not name the key cure"
@@ -458,17 +460,17 @@ def test_a_keyless_setup_push_refuses_and_names_both_cures(tmp_path, capsys):
     # A History push refused for the same reason before ADR-0014 and still
     # does; the two halves now give one answer instead of two.
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
     assert "master key" in str(exc.value)
 
 
 def test_push_dry_run_writes_nothing(tmp_path, capsys):
     home = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home)
     home_before = tree_state(home)
 
-    assert sync.push(ns(apply=False), home) == 0
+    assert push_cmd.run(ns(apply=False), home) == 0
 
     # tree_state, not exists(): init's reachability probe (ADR-0011) leaves
     # the Archive's own empty directory behind, and what a dry run must not
@@ -484,10 +486,10 @@ def test_push_reports_history_credentials_and_still_pushes(tmp_path, capsys):
                / UUID_A / "subagents" / "journal.jsonl")
     journal.write_text(journal.read_text()
                        + jline({"text": "echoed ghp_FAKEFAKEFAKEFAKEFAKE1234"}))
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     out = capsys.readouterr().out
 
     assert ("  possible secrets in 1 History file, carried encrypted "
@@ -518,11 +520,11 @@ def test_push_reports_a_setup_credential_and_publishes_it_sealed(
     planted = '{"apiKey": "sk-ant-api03-PLANTEDPLANTEDPLANTEDPLANTED"}'
     home = build_home_a(tmp_path)
     (home / ".claude" / "settings.json").write_text(planted)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     master = keyring.fetch_master(home=home)
     capsys.readouterr()
 
-    code = sync.push(ns(apply=True), home)
+    code = push_cmd.run(ns(apply=True), home)
     out = capsys.readouterr().out
 
     assert code == 0, "reported, not refused (ADR-0014)"
@@ -562,7 +564,7 @@ def test_pull_unions_restores_new_and_never_deletes_local(
 
     # 2, not 0: C lands divergent below, and a landed divergence is
     # ADR-0012's exit code (`2 if apply else 1`).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     # new: F restored, expanded against home_b
@@ -608,7 +610,7 @@ def test_pull_backs_up_the_setup_and_skips_externally_owned(
 
     # 2: home_b's codex rollout diverges, and a landed divergence is
     # ADR-0012's exit code.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     # replaced, with the old file backed up first
@@ -632,7 +634,7 @@ def test_pull_force_writes_through_an_externally_owned_path(tmp_path, pushed):
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
 
     # 2: the codex rollout still lands divergent - ADR-0012's exit code.
-    assert sync.pull(ns(apply=True, force=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True, force=True), home_b) == 2
 
     assert (home_b / ".claude" / "CLAUDE.md").is_symlink(), \
         "--force writes through the link, it does not replace it"
@@ -654,7 +656,7 @@ def test_pull_reports_rather_than_dies_when_chats_are_excluded(
 
     # 2: the codex Session below still lands divergent - ADR-0012's exit
     # code - while the excluded chats item stays a report line, not a raise.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert "carries no History" in out
@@ -678,7 +680,7 @@ def test_pull_dry_run_writes_nothing(tmp_path, pushed, capsys):
 
     # 1: the plan below shows "1 divergent", and a PLANNED divergence is
     # ADR-0012's dry-run exit code (`2 if apply else 1`).
-    assert sync.pull(ns(apply=False), home_b) == 1
+    assert pull_cmd.run(ns(apply=False), home_b) == 1
     out = capsys.readouterr().out
 
     assert tree_state(home_b) == home_before
@@ -757,7 +759,7 @@ def test_init_refuses_a_machine_name_that_is_not_one_directory_name(
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=str(tmp_path / "archive"), machine=name), home)
+        init_cmd.run(ns(dest=str(tmp_path / "archive"), machine=name), home)
     assert "machine" in str(exc.value).lower()
     assert keyring.fetch_master(home=home) is None, \
         "a refused name must not cost a recovery key"
@@ -777,16 +779,16 @@ def test_init_refuses_a_bad_machine_name_before_it_burns_a_pairing_code(
     home_a.mkdir()
     home_b.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    sync.pair(ns(), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    pair_cmd.run(ns(), home_a)
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     with pytest.raises(SystemExit):
-        sync.init(ns(dest=dest_spec, join=code, machine="a/b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="a/b"), home_b)
     assert keyring.fetch_master(home=home_b) is None
 
     # the control: the code is still live, so the honest join still works
-    assert sync.init(ns(dest=dest_spec, join=code, machine="machine-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"),
                      home_b) == 0
 
 
@@ -797,7 +799,7 @@ def test_a_hand_edited_config_with_a_path_for_a_machine_name_is_refused(
     in."""
     home = tmp_path / "home"
     home.mkdir()
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     path = home / ".carryon" / "config.json"
     cfg = json.loads(path.read_text())
     cfg["machine"] = "../elsewhere"

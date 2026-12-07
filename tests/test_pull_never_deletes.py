@@ -31,7 +31,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import config, keyring, rekey, sync  # noqa: E402
+from carryon import config, keyring, rekey  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -135,8 +136,8 @@ def behind(tmp_path):
     own: the state push's 'pull first' leaves a user in."""
     home_a = pushing_home(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     home_b = pulling_home(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     return home_b
@@ -157,7 +158,7 @@ def test_a_replace_keeps_local_only_members_of_the_session_tree(behind,
     before = (subagent.read_bytes(), workflow.read_bytes())
     capsys.readouterr()
 
-    assert sync.pull(ns(verbose=True, apply=True), behind) == 0
+    assert pull_cmd.run(ns(verbose=True, apply=True), behind) == 0
     out = capsys.readouterr().out
 
     assert subagent.is_file(), \
@@ -196,7 +197,7 @@ def test_a_replace_still_lets_the_incoming_tree_win_a_shared_name(behind):
     shared.parent.mkdir(parents=True, exist_ok=True)
     shared.write_text(jline({"from": "machine-a", "n": 1}))
 
-    assert sync.pull(ns(verbose=True, apply=True), behind) == 0
+    assert pull_cmd.run(ns(verbose=True, apply=True), behind) == 0
 
     assert len(shared.read_text().splitlines()) == 2, \
         "the incoming member did not extend the local byte-prefix of it"
@@ -209,7 +210,7 @@ def test_a_replace_reports_what_it_left_in_place(behind, capsys):
     uses: a line against the Session and a line in the summary."""
     capsys.readouterr()
 
-    assert sync.pull(ns(verbose=True, apply=True), behind) == 0
+    assert pull_cmd.run(ns(verbose=True, apply=True), behind) == 0
     out = capsys.readouterr().out
 
     assert f"replace  {UUID_A}" in out, "the replacement was never named"
@@ -235,7 +236,7 @@ def test_the_residue_leg_keeps_local_only_files_too(behind):
     ahead.write_text(f"Notes live in {behind / PROJ_REL}/notes.\nand more.\n")
     before = ahead.read_bytes()
 
-    assert sync.pull(ns(verbose=True, apply=True), behind) == 0
+    assert pull_cmd.run(ns(verbose=True, apply=True), behind) == 0
 
     assert local.read_text() == "machine-b's own notes\n", \
         "the residue leg deleted a memory file the Archive never held"
@@ -263,11 +264,11 @@ def test_a_replace_sent_elsewhere_by_map_keeps_and_counts_the_whole_tree(
 
     # Absolute on both sides, because that is the only shape a --map may
     # have: a fragment like 'code/app' is a substring match over every value
-    # in every Transcript, and sync._parse_maps refuses one now (rekey.
+    # in every Transcript, and common.parse_maps refuses one now (rekey.
     # map_refusal). Expansion against the local home runs before the maps do,
     # so naming this machine's own directories sends the restore to the same
     # place the fragment did.
-    assert sync.pull(ns(verbose=True, apply=True,
+    assert pull_cmd.run(ns(verbose=True, apply=True,
                         map=[f"{behind}/code/app={behind}/code/elsewhere"]),
                      behind) == 0
     out = capsys.readouterr().out

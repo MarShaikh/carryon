@@ -9,9 +9,9 @@ names its Destination with --dest, and the one scripted spelling the ADR
 removed is the silent adoption of a lone candidate, which was a decision and
 not an answer.
 
-It is a module rather than a stretch of `sync.init` because what it holds are
-decisions - which Destination, whose Provider, what a green tick means - and
-sync.py sequences commands. What each Provider needs lives one level further
+It is a module rather than a stretch of `carryon init` because what it holds
+are decisions - which Destination, whose Provider, what a green tick means -
+and commands/init.py sequences them. What each Provider needs lives one level further
 out again, in `destinations/providers.py`, so the engine keeps no Provider
 branches (the way `adapters/` holds per-agent knowledge).
 
@@ -22,13 +22,13 @@ recovery keys they cannot tell apart - and a script that sets up a machine
 against a Destination nobody can write to has set up nothing at all.
 """
 
-from __future__ import annotations
+from collections.abc import Sequence
 
-from . import archive, destinations, prompting
-from .destinations import SPEC_FORMS, providers, rclone_setup
+from carryon import archive, destinations, prompting
+from carryon.destinations import SPEC_FORMS, Destination, providers, rclone_setup
 
 
-def choose_destination(home, candidates) -> str:
+def choose_destination(candidates: Sequence[tuple[str, str]]) -> str:
     """The spec this machine's Archive will live at, chosen by a person.
 
     Only ever called with a terminal on both ends (`prompting.available` is
@@ -79,7 +79,7 @@ def _provider_flow() -> str:
     provider = providers.PROVIDERS[picked]
 
     name = prompting.ask("Name for the rclone remote", default="carryon")
-    answers = {}
+    answers: dict[str, str] = {}
     for field in provider.fields:
         if field.question is None:
             continue
@@ -94,33 +94,35 @@ def _provider_flow() -> str:
           "rclone's config, and carryon kept nothing.")
 
     place = prompting.ask(provider.place_question)
-    if provider.place_costs:
-        print(f"A {provider.place} is a billable resource in your account, "
-              "so carryon never creates one silently.")
-        make = prompting.confirm(
-            f"Create {provider.place} {place!r} now?", default=False)
-    else:
-        make = prompting.confirm(
-            f"Create {provider.place} {place!r} on the remote now?",
-            default=True)
-    if make:
-        why = rclone_setup.make_place(f"{name}:{place}",
-                                      provider.mkdir_flags)
-        if why is not None:
-            raise SystemExit(
-                f"rclone could not create {provider.place} {place!r}: {why}\n"
-                f"The remote {name!r} is saved in rclone's config, so "
-                "`carryon init` will offer it next time - create the "
-                f"{provider.place} by hand, or run init again and name "
-                "another.")
-        print(f"{provider.place} {place!r} created.")
-    else:
-        print(f"Not created - if the {provider.place} is not there, the "
-              "reachability probe will say so before anything is minted.")
+    _offer_place(provider, name, place)
     return f"rclone:{name}:{place}"
 
 
-def confirm_fresh(dest) -> None:
+def _offer_place(provider: providers.Provider, name: str, place: str) -> None:
+    """Offer to create the bucket or directory: never silently when it is billable."""
+    if provider.place_costs:
+        print(f"A {provider.place} is a billable resource in your account, "
+              "so carryon never creates one silently.")
+        make = prompting.confirm(f"Create {provider.place} {place!r} now?", default=False)
+    else:
+        make = prompting.confirm(f"Create {provider.place} {place!r} on the remote now?",
+                                 default=True)
+    if not make:
+        print(f"Not created - if the {provider.place} is not there, the "
+              "reachability probe will say so before anything is minted.")
+        return
+    why = rclone_setup.make_place(f"{name}:{place}", provider.mkdir_flags)
+    if why is not None:
+        raise SystemExit(
+            f"rclone could not create {provider.place} {place!r}: {why}\n"
+            f"The remote {name!r} is saved in rclone's config, so "
+            "`carryon init` will offer it next time - create the "
+            f"{provider.place} by hand, or run init again and name "
+            "another.")
+    print(f"{provider.place} {place!r} created.")
+
+
+def confirm_fresh(dest: Destination) -> None:
     """Refuse unless a machine that is NOT joining may set up against this.
 
     Occupancy first, because it needs no write: an Archive that is already
@@ -148,7 +150,7 @@ def confirm_fresh(dest) -> None:
     _confirm_reachable(dest)
 
 
-def confirm_joining(dest) -> None:
+def confirm_joining(dest: Destination) -> None:
     """The same probe for the machine that IS joining, asked at a different
     moment - after the pairing blob has been found and before the code is
     spent.
@@ -168,7 +170,7 @@ def confirm_joining(dest) -> None:
     _confirm_reachable(dest, _JOINING_TAIL)
 
 
-def confirm_recovering(dest) -> None:
+def confirm_recovering(dest: Destination) -> None:
     """The same probe for a machine typing its recovery key back, asked
     before the key is proved against the Index (ADR-0004's 2026-10-18
     amendment). Nothing is spent by a failure here, but a machine that
@@ -192,7 +194,7 @@ _RECOVERING_TAIL = (
     "the Destination and run `carryon init --recover` again.")
 
 
-def _confirm_reachable(dest, tail: str = _FRESH_TAIL) -> None:
+def _confirm_reachable(dest: Destination, tail: str = _FRESH_TAIL) -> None:
     """The probe, unless this type answers that probing it costs something
     a probe has no business spending - a git Destination, where every write
     is a commit that stays in history (the type says so itself, and the
@@ -217,7 +219,7 @@ def _confirm_reachable(dest, tail: str = _FRESH_TAIL) -> None:
         "one that works.\n" + tail)
 
 
-def report(dest) -> None:
+def report(dest: Destination) -> None:
     """What a green tick means, in the words the ADR settles on.
 
     It says what was checked and no more - which is also why a Destination

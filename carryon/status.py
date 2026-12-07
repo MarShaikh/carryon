@@ -25,7 +25,9 @@ import re
 from . import archive, discovery, history, hooks, resolve, setup, state
 from .text import printable
 from .stored_setup import catalogue, choose
-from .sync import _effective_adapters, _open_destination, _require_master
+from .commands.common import effective_adapters as _effective_adapters
+from .commands.common import open_destination as _open_destination
+from .commands.common import require_master as _require_master
 
 PUSH, PULL = "push", "pull"
 

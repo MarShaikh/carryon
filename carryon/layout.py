@@ -59,7 +59,7 @@ HOME = pathlib.Path.home()  # goes when this module is rewritten (docs/simplify-
 # erase writes its own lines into it and blanks the ones above. Same rule and
 # same function as the Destination layer's, imported rather than copied: what
 # a name may do to a line it appears in does not depend on which walk found
-# it. (sync.py already borrows it across the same seam.)
+# it.
 
 
 def _is_known(name: str, patterns) -> bool:

@@ -66,7 +66,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
-from carryon import cli, config, sync  # noqa: E402
+from carryon import cli, config  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, SETUP_CATEGORIES, build_home_a, build_home_b, file_keyring,
     link_home, ns, paired, stored_setup, tamper_with_setup)
@@ -87,7 +88,7 @@ def configured(tmp_path, monkeypatch):
     """A machine that has been through `carryon init`, with Path.home()
     pointed at it so the CLI's own entry points can be driven."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: home))
     return home
 
@@ -314,7 +315,7 @@ def index_object(dest_root) -> pathlib.Path:
 def test_a_pull_that_restored_its_setup_exits_zero(paired, capsys):
     """The control, and the reason the status is worth anything: it has to be
     silent on the ordinary pull before it means something on the other."""
-    code = sync.pull(ns(apply=True), paired.home_b)
+    code = pull_cmd.run(ns(apply=True), paired.home_b)
     report = capsys.readouterr().out
 
     assert code == 0, report
@@ -342,7 +343,7 @@ def test_a_pull_whose_setup_was_refused_does_not_exit_zero(paired, capsys):
     """
     tamper_with_setup(paired.dest_root)
 
-    code = sync.pull(ns(apply=True), paired.home_b)
+    code = pull_cmd.run(ns(apply=True), paired.home_b)
     report = capsys.readouterr().out
 
     assert "Setup: not restored - " in report, report
@@ -357,7 +358,7 @@ def test_a_dry_run_that_would_refuse_a_setup_says_so_in_its_status(paired,
     """
     tamper_with_setup(paired.dest_root)
 
-    code = sync.pull(ns(apply=False), paired.home_b)
+    code = pull_cmd.run(ns(apply=False), paired.home_b)
     report = capsys.readouterr().out
 
     assert "Setup: not restored - " in report, report
@@ -373,19 +374,19 @@ def test_a_pull_that_refused_a_replayed_setup_does_not_exit_zero(tmp_path,
     at exit 0."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     stale = index_object(dest_root).read_bytes()
     (home_a / ".claude" / "settings.json").write_text('{"model": "haiku"}')
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     index_object(dest_root).write_bytes(stale)
     capsys.readouterr()
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     report = capsys.readouterr().out
 
     assert "rolled back" in report, report
@@ -400,14 +401,14 @@ def test_an_archive_with_no_setup_in_it_is_not_a_refusal(tmp_path, capsys):
     fired here would fire on every one of them."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
     capsys.readouterr()
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     report = capsys.readouterr().out
 
     assert code == 0, report

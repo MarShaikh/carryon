@@ -17,7 +17,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import argparse
 import re
 
-from carryon import crypto, keyring, prompting, sync  # noqa: E402
+from carryon import crypto, keyring, prompting  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 KEY = bytes(range(32))
@@ -497,7 +498,7 @@ def test_init_on_a_headless_machine_refuses_and_names_key_file(
     spec = str(tmp_path / "archive")
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(init_ns(dest=spec, machine="vm"), home)
+        init_cmd.run(init_ns(dest=spec, machine="vm"), home)
 
     assert "--key-file" in str(exc.value)
     assert sorted(p.name for p in (home / ".carryon").iterdir()) == [], \
@@ -511,20 +512,20 @@ def test_init_and_join_with_key_file_on_headless_machines(
     home_b.mkdir()
     spec = str(tmp_path / "archive")
 
-    assert sync.init(init_ns(dest=spec, machine="vm-a", key_file=True),
+    assert init_cmd.run(init_ns(dest=spec, machine="vm-a", key_file=True),
                      home_a) == 0
     key_a = keyring.fetch_master(home=home_a)
     assert len(key_a) == crypto.MASTER_BYTES
 
-    assert sync.pair(argparse.Namespace(), home_a) == 0
+    assert pair_cmd.run(argparse.Namespace(), home_a) == 0
     code = re.search(r"--join (\S+)", capsys.readouterr().out).group(1)
-    assert sync.init(init_ns(dest=spec, join=code, machine="vm-b",
+    assert init_cmd.run(init_ns(dest=spec, join=code, machine="vm-b",
                              key_file=True), home_b) == 0
     assert keyring.fetch_master(home=home_b) == key_a
     assert (home_b / ".carryon" / "master.key").is_file()
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(init_ns(dest=spec, machine="vm-b", key_file=True), home_b)
+        init_cmd.run(init_ns(dest=spec, machine="vm-b", key_file=True), home_b)
     assert "already holds a master key" in str(exc.value)
     assert DirectoryDestination(tmp_path / "archive").list("carryon/pair/") \
         == []
@@ -554,7 +555,7 @@ def test_init_with_a_terminal_asks_and_yes_keeps_the_key_in_the_file(
     prompts = a_terminal(monkeypatch, "y")
     home = state_dir(tmp_path)
 
-    assert sync.init(init_ns(dest=str(tmp_path / "archive"), machine="vm"),
+    assert init_cmd.run(init_ns(dest=str(tmp_path / "archive"), machine="vm"),
                      home) == 0
 
     assert len(prompts) == 1 and "master.key" in prompts[0]
@@ -572,7 +573,7 @@ def test_init_with_a_terminal_and_no_stores_nothing(tmp_path, headless,
     home = state_dir(tmp_path)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(init_ns(dest=str(tmp_path / "archive"), machine="vm"), home)
+        init_cmd.run(init_ns(dest=str(tmp_path / "archive"), machine="vm"), home)
 
     assert "nothing was stored" in str(exc.value)
     assert "--key-file" in str(exc.value)
@@ -587,12 +588,12 @@ def test_join_with_a_terminal_asks_too(tmp_path, headless, monkeypatch,
     home_b.mkdir()
     spec = str(tmp_path / "archive")
     monkeypatch.setattr(prompting, "available", lambda: False)
-    sync.init(init_ns(dest=spec, machine="vm-a", key_file=True), home_a)
-    sync.pair(argparse.Namespace(), home_a)
+    init_cmd.run(init_ns(dest=spec, machine="vm-a", key_file=True), home_a)
+    pair_cmd.run(argparse.Namespace(), home_a)
     code = re.search(r"--join (\S+)", capsys.readouterr().out).group(1)
 
     a_terminal(monkeypatch, "yes")
-    assert sync.init(init_ns(dest=spec, join=code, machine="vm-b"),
+    assert init_cmd.run(init_ns(dest=spec, join=code, machine="vm-b"),
                      home_b) == 0
     assert keyring.fetch_master(home=home_b) == keyring.fetch_master(
         home=home_a)
@@ -614,7 +615,7 @@ def test_a_locked_macos_keychain_is_not_offered_the_file(tmp_path,
     home = state_dir(tmp_path)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(init_ns(dest=str(tmp_path / "archive")), home)
+        init_cmd.run(init_ns(dest=str(tmp_path / "archive")), home)
 
     assert "User interaction is not allowed" in str(exc.value)
     assert prompts == []

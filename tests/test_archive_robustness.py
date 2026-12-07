@@ -64,7 +64,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import (archive, config, crypto, destinations, entries,  # noqa: E402
-                     discovery, keyring, rekey, status, sync)
+                     discovery, keyring, rekey, status)
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config, parse_config  # noqa: E402
 
 # A lone surrogate: legal JSON, legal in a Python str, six ASCII characters on
@@ -152,8 +153,8 @@ def archived(tmp_path, capsys):
     """machine-a has pushed a whole Snapshot; machine-b is paired to pull."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
@@ -307,7 +308,7 @@ def test_a_session_key_this_machine_cannot_spell_is_refused_by_name(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert "sessions" in out, \
@@ -332,7 +333,7 @@ def test_an_unreadable_index_entry_is_named_by_status_and_push(
     assert ("1 entry in the Archive's Index couldn't be read - left out "
             "below:\n  \\udcff-x: ") in out, out
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0
     out = capsys.readouterr().out
     assert ("1 entry in the Archive's Index couldn't be read - carried "
             "through unchanged:\n  \\udcff-x: ") in out, out
@@ -350,7 +351,7 @@ def test_a_project_key_this_machine_cannot_spell_is_refused_by_name(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert "projects" in out, \
@@ -402,7 +403,7 @@ def test_a_session_key_this_carryon_never_wrote_still_pulls(archived, capsys):
     through, pointing the other way."""
     clone_session(archived, "rollout-2026-07-30T10-00-00")
 
-    assert sync.pull(ns(apply=True), archived.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 0
     assert restored_sessions(archived.home_b) == {U1, U2}, \
         "a Session key this carryon would not have minted stopped the pull"
 
@@ -438,7 +439,7 @@ def test_an_index_carryon_itself_wrote_still_opens(archived):
     dest, master, index = open_archive(archived)
 
     assert sorted(index.sessions) == [U1, U2]
-    assert sync.push(ns(apply=True), archived.home_a) == 0
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0
 
 
 # --- 2. a sealed object whose plaintext is not a tar -------------------------
@@ -460,7 +461,7 @@ def test_a_stored_session_that_is_not_a_tar_is_refused_on_the_pull_leg(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert key in out, "the refusal does not name the object"
@@ -480,7 +481,7 @@ def test_a_stored_session_that_is_not_a_tar_is_refused_where_the_main_is_read(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert key in out, "the refusal does not name the object"
@@ -499,7 +500,7 @@ def test_a_stored_session_that_is_not_a_tar_is_refused_on_the_push_leg(
     damage_object(archived, "sessions", U2)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0, \
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0, \
         "a damaged stored object ended the push"
     out = capsys.readouterr().out
 
@@ -522,7 +523,7 @@ def test_a_stored_residue_that_is_not_a_tar_is_refused_on_the_pull_leg(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert key in out, "the refusal does not name the object"
@@ -542,7 +543,7 @@ def test_a_stored_residue_that_is_not_a_tar_is_refused_on_the_push_leg(
     damage_object(archived, "projects", project_key(archived))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0, \
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0, \
         "a damaged stored residue ended the push"
     assert "skip" in capsys.readouterr().out, \
         "the residue it could not compare against went unnamed"
@@ -568,7 +569,7 @@ def test_every_way_a_plaintext_fails_to_be_a_tar_takes_the_same_refusal(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert key in out, f"{what} was not refused by name"
@@ -599,7 +600,7 @@ def test_a_tar_that_stops_mid_walk_lays_down_none_of_its_members(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert key in out, "the truncated tar was not refused by name"
@@ -640,15 +641,15 @@ def test_a_transcript_holding_a_lone_surrogate_escape_pushes_and_pulls(
         "the plant is meant to be ordinary ASCII on disk"
     main.write_text(planted + main.read_text())
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
 
-    assert sync.push(ns(apply=True), home) == 0, \
+    assert push_cmd.run(ns(apply=True), home) == 0, \
         "a lone surrogate in a Transcript ended the push"
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 0, \
         "a lone surrogate in a Transcript ended the pull"
     restored = next((home_b / ".claude" / "projects").rglob(U1 + ".jsonl"))
     assert "half an emoji" in restored.read_text(), \
@@ -748,11 +749,11 @@ def pushed_from(tmp_path, capsys, plant=None):
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     if plant is not None:
         plant(home)
     capsys.readouterr()
-    code = sync.push(ns(apply=True), home)
+    code = push_cmd.run(ns(apply=True), home)
     assert code == 0, "the push itself refused"
     return home, dest_spec, capsys.readouterr().out
 
@@ -787,11 +788,11 @@ def test_a_local_filename_cannot_seal_an_index_nobody_can_open(
     assert sorted(index.sessions) == [U1, U2], \
         "a name carryon cannot use became a catalogue key"
     assert name in out, "the Session that was not carried went unnamed"
-    assert sync.push(ns(apply=True), home) == 0, \
+    assert push_cmd.run(ns(apply=True), home) == 0, \
         "the Archive this push sealed cannot be pushed to again"
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 0, \
         "the Archive this push sealed cannot be pulled from another machine"
     assert restored_sessions(home_b) == {U1, U2}
 
@@ -817,7 +818,7 @@ def test_a_local_filename_holding_a_backslash_is_carried_like_any_other(
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert "a\\b" in restored_sessions(home_b), \
         "the Session did not survive the round trip"
 
@@ -907,7 +908,7 @@ def test_a_stored_member_that_escapes_its_root_is_refused_before_it_writes(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert restored_sessions(archived.home_b) == {U1}, \
@@ -930,7 +931,7 @@ def test_a_stored_residue_member_that_escapes_its_root_is_refused(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert restored_sessions(archived.home_b) == {U1, U2}, \
@@ -960,7 +961,7 @@ def test_a_stored_member_that_escapes_is_refused_on_the_push_leg_too(
     damage_object(archived, "sessions", U2, plaintext=bad)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0, \
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0, \
         "a stored object carryon will not read ended the push"
     out = capsys.readouterr().out
 
@@ -1037,7 +1038,7 @@ def test_a_stored_member_whose_name_holds_a_nul_is_refused(archived, capsys):
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert restored_sessions(archived.home_b) == {U1}, \
@@ -1150,7 +1151,7 @@ def test_a_residue_record_this_machine_cannot_read_is_never_overwritten(
     dest, master, _ = open_archive(archived)
     stored_before = dest.read(archive.project_key(master, cwd))
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0
     out = capsys.readouterr().out
 
     assert "skip" in out and "could not read" in out, \

@@ -6,7 +6,8 @@ pull   every Index entry whose hash this machine does not hold is fetched, check
        Index (`history.verify`) and laid down file by file (`history.land`)
 
 Each returns what it did as data; `push_lines` and `pull_lines` turn that into the report.
-The Setup half, the lock, the State and the Index seal stay with the command (sync.py).
+The Setup half, the lock, the State and the Index seal stay with the command
+(commands/push.py, commands/pull.py).
 """
 
 import dataclasses

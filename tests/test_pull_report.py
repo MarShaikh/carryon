@@ -14,7 +14,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import keyring, rekey, sync  # noqa: E402
+from carryon import keyring, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from tests.test_sync import (PROJ_REL, UUID_A, UUID_C, UUID_F,  # noqa: E402
                              build_home_a, build_home_b, link_home, ns)
 
@@ -31,8 +32,8 @@ def file_keyring(monkeypatch):
 def home_b(tmp_path, capsys):
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path, dotfiles=True)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
@@ -40,7 +41,7 @@ def home_b(tmp_path, capsys):
 
 
 def pull(home, capsys, **kw):
-    code = sync.pull(ns(**kw), home)
+    code = pull_cmd.run(ns(**kw), home)
     return code, capsys.readouterr().out
 
 
@@ -92,13 +93,13 @@ def test_verbose_adds_the_per_item_lines(home_b, capsys):
 
 
 def test_sync_passes_verbose_to_both_halves(home_b, capsys):
-    code = sync.sync(ns(apply=True), home_b)
+    code = pull_cmd.sync(ns(apply=True), home_b)
     out = capsys.readouterr().out
     assert code == 2, out
     for line in PER_ITEM:
         assert line not in out, f"sync printed {line!r}:\n{out}"
 
-    sync.sync(ns(apply=True, verbose=True), home_b)
+    pull_cmd.sync(ns(apply=True, verbose=True), home_b)
     out = capsys.readouterr().out
     assert "  conflict " in out, "the pull half's detail"
     assert "  Claude Code  (claude-code)" not in out, \
@@ -106,7 +107,7 @@ def test_sync_passes_verbose_to_both_halves(home_b, capsys):
 
 
 def test_sync_dry_run_note_is_one_line(home_b, capsys):
-    sync.sync(ns(), home_b)
+    pull_cmd.sync(ns(), home_b)
     out = capsys.readouterr().out
     assert ("sync dry run: the real pull lands first, so the real push can "
             "only carry more than the plan below.") in out, out
@@ -123,7 +124,7 @@ def test_a_session_that_only_gained_a_file_counts_as_pulled(home_b, capsys):
     journal = project_a / UUID_F / "subagents" / "journal.jsonl"
     journal.parent.mkdir(parents=True)
     journal.write_text('{"step": 1}\n')
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
 
     _, out = pull(home_b, capsys, apply=True)
@@ -169,13 +170,13 @@ def test_the_setup_backup_note_is_only_for_setup_backups(tmp_path, capsys):
     line, not the Setup's."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    sync.pull(ns(apply=True, category="history"), home_b)
+    pull_cmd.run(ns(apply=True, category="history"), home_b)
     memory_file(home_a).write_text("Rewritten on A.\n")
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
 
     _, out = pull(home_b, capsys, apply=True)

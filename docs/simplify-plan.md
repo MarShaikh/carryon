@@ -173,6 +173,11 @@ Outcome: TypeAlias = Sent | Same | Landed | Kept | Filed | Skipped | Refused
 them. The wording is new, the exit codes stay, and ADR-0016 (output is a
 summary) still holds.
 
+As built (PRs 3b, 4b, 5b): each leg returns its report as lines
+(`history_legs.push_lines`, `setup_legs.Pushed.lines`, ...) and a command
+prints them in order. That removed the counters and branches this section was
+about without a shared `Outcome` type, so there is no `report.py`.
+
 ### 11. Re-key statistics → cut
 
 The near-miss, bare-`~` and non-UTF-8 counts are threaded through `PackReport`,
@@ -258,7 +263,6 @@ landed before the first published version (#30). So these go:
 | `setup_legs.py` | the Setup half of push and pull | 275 |
 | `stored_setup.py` | which stored Setup a pull uses, and where each item lands | 210 |
 | `capture.py`, `restore.py` | `carryon capture`, the Setup report, RESTORE.md | 240 |
-| `report.py` | `Outcome` union, render | 150 |
 | `lock.py` | the Archive lock, as a context manager typed on `Wait \| NoWait` | 60 |
 | `hooks.py` | install/uninstall, session-end job, session-start line | 250 |
 | `commands/` | push, pull, sync, status, resolve, init/pair, handover, doctor | 900 |
@@ -370,8 +374,10 @@ parsers. Tests on wording and on private functions go.
      rclone provider table and setup. `bases.py` goes: `history.py` already
      decides by the Base, and `resolve` takes its two helpers from there.
    - 5b: sync.py becomes `commands/` (push, pull, sync, init, join, recover,
-     pair), with `choosing.py`, `pairing.py`, and `report.py` for what they
-     print.
+     pair), with `choosing.py` and `pairing.py` (a typed `Payload`). No
+     `report.py`: since 3b and 4b each leg returns its own report lines, so
+     the commands print those, and an `Outcome` union would add a layer
+     without removing one (abstraction 10 is settled that way).
    - 5c: `cli.py` with argparse converters (abstraction 14), `status`,
      `resolve`, `handover`, `doctor` (`layout.py`) and `hooks.py`. The
      ratchet then covers the whole package.

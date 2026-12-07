@@ -5,7 +5,7 @@ The order is the feature: pull first, then push. Push first and a Session the
 Archive is ahead on is skipped as BEHIND; the pull that follows unions it, and
 the merged copy does not reach the Archive until the NEXT push - so
 push-then-pull leaves the Archive a round stale at exit 0. Every test here
-drives sync.sync(args, home) or the argparse table, over synthetic homes, and
+drives pull_cmd.sync(args, home) or the argparse table, over synthetic homes, and
 asserts on what LANDED - on this machine's tree and on the Destination's -
 rather than on what was printed, except where ADR-0012 makes the words
 themselves the contract (the dry-run caveat, the help text's refusal to
@@ -32,7 +32,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, cli, config, keyring, rekey, sync  # noqa: E402
+from carryon import archive, cli, config, keyring, rekey  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import CATEGORIES  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 # Shared helpers imported rather than re-copied: this file was born as
@@ -148,8 +149,8 @@ def pushed(tmp_path):
     """home_a initialised and fully pushed to a directory Destination."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     return home_a, dest_spec
 
 
@@ -188,12 +189,12 @@ def test_sync_pulls_first_then_pushes_in_one_pass(partner, tmp_path, capsys):
 
     # The control: push on its own cannot move this Session yet. A dry run,
     # so the Archive is untouched and UUID_D is not published early.
-    assert sync.push(ns(apply=False, category="history"), partner) == 0
+    assert push_cmd.run(ns(apply=False, category="history"), partner) == 0
     control = capsys.readouterr().out
     assert "`carryon pull` first" in control, \
         "machine-b was not behind, so this test would prove nothing"
 
-    code = sync.sync(ns(apply=True), partner)
+    code = pull_cmd.sync(ns(apply=True), partner)
     capsys.readouterr()
     assert code == 0
 
@@ -234,7 +235,7 @@ def test_sync_without_apply_writes_nothing_and_names_the_caveat(
     dest_before = tree_state(dest_root)
     capsys.readouterr()
 
-    assert sync.sync(ns(apply=False), partner) == 0
+    assert pull_cmd.sync(ns(apply=False), partner) == 0
     out = capsys.readouterr().out
 
     assert tree_state(partner) == home_before, \
@@ -260,7 +261,7 @@ def test_a_default_sync_moves_the_history_only(partner, tmp_path, capsys):
     setups/ tree from this machine.
     """
     capsys.readouterr()
-    assert sync.sync(ns(apply=True), partner) == 0
+    assert pull_cmd.sync(ns(apply=True), partner) == 0
     capsys.readouterr()
 
     # The pull half left the Setup alone - no replacement, no backup, and
@@ -294,7 +295,7 @@ def test_sync_category_all_carries_the_setup_half_too(
     sync adds no per-file exceptions inside a chosen category (R5).
     """
     capsys.readouterr()
-    assert sync.sync(ns(apply=True, category="all"), partner) == 0
+    assert pull_cmd.sync(ns(apply=True, category="all"), partner) == 0
     capsys.readouterr()
 
     assert (partner / ".claude" / "settings.json").read_text() == \
@@ -314,10 +315,10 @@ def test_push_understands_category_all_as_push_with_no_flag(
     halves land, exactly as if no flag had been given."""
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="all"), home) == 0
+    assert push_cmd.run(ns(apply=True, category="all"), home) == 0
     capsys.readouterr()
 
     dest = DirectoryDestination(tmp_path / "archive")
@@ -330,20 +331,20 @@ def test_push_understands_category_all_as_push_with_no_flag(
 
 def test_the_one_subset_parser_understands_all_for_categories_alone(
         tmp_path, capsys, monkeypatch):
-    """ONE parser (sync._subset - cli.py's twin is gone, because the two
+    """ONE parser (common.subset - cli.py's twin is gone, because the two
     expanded 'all' differently and `capture --category all` refused a
     category the user never typed while push accepted the same flag), and
     `all` belongs to the category vocabulary alone: ADR-0012 teaches it to
     --category, and an agent registry key spelled 'all' must stay
     selectable the day an adapter claims it.
     """
-    assert sync._subset("all", CATEGORIES, "category") is None, \
+    assert common.subset("all", CATEGORIES, "category") is None, \
         "None is the one spelling of 'everything' every gate already reads"
     assert not hasattr(cli, "_parse_subset"), \
         "the twin parser is back, and two parsers is how 'all' broke once"
 
     with pytest.raises(SystemExit) as exc:
-        sync._subset("all", {"claude-code": None}, "agent")
+        common.subset("all", {"claude-code": None}, "agent")
     assert "unknown agent" in str(exc.value), \
         "--agent all was quietly rewritten from a refusal into everything"
 
@@ -367,13 +368,13 @@ def test_a_subset_that_names_nothing_is_refused_not_read(tmp_path):
     deserves a sentence, not whichever of those the command consulted."""
     for value in ("", ",", "  ,  "):
         with pytest.raises(SystemExit) as exc:
-            sync._subset(value, CATEGORIES, "category")
+            common.subset(value, CATEGORIES, "category")
         assert "names nothing" in str(exc.value)
 
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.sync(ns(apply=False, category=""), home)
+        pull_cmd.sync(ns(apply=False, category=""), home)
     assert "names nothing" in str(exc.value), \
         "an empty --category on sync silently became the history default"
 
@@ -401,7 +402,7 @@ def test_sync_runs_the_push_half_past_a_landed_divergence_and_exits_non_zero(
     write(project / UUID_A / SHARED, journal("machine-b", 40))
     capsys.readouterr()
 
-    code = sync.sync(ns(apply=True), home_b)
+    code = pull_cmd.sync(ns(apply=True), home_b)
     capsys.readouterr()
 
     aside = (home_b / ".carryon" / "conflicts" / UUID_A / UUID_A / SHARED)
@@ -475,7 +476,7 @@ def test_pull_category_history_restores_sessions_and_skips_the_setup_leg(
     user to infer it from a missing line.
     """
     capsys.readouterr()
-    assert sync.pull(ns(apply=True, category="history"), partner) == 0
+    assert pull_cmd.run(ns(apply=True, category="history"), partner) == 0
     out = capsys.readouterr().out
 
     assert (project_root(partner) / (UUID_F + ".jsonl")).is_file(), \
@@ -502,7 +503,7 @@ def test_pull_category_knowledge_restores_only_knowledge_items(
     the Session legs do not run.
     """
     capsys.readouterr()
-    assert sync.pull(ns(apply=True, category="knowledge"), partner) == 0
+    assert pull_cmd.run(ns(apply=True, category="knowledge"), partner) == 0
     capsys.readouterr()
 
     assert (partner / ".claude" / "CLAUDE.md").read_text() == \
@@ -532,7 +533,7 @@ def test_sync_publishes_past_a_pull_that_finished_short(partner, tmp_path,
     dest.write(session_key, b"not what a key holder sealed")
     capsys.readouterr()
 
-    assert sync.sync(ns(apply=True), partner) == 2
+    assert pull_cmd.sync(ns(apply=True), partner) == 2
     out = capsys.readouterr().out
 
     assert ("1 object in the Archive couldn't be opened - push again from "
@@ -559,11 +560,11 @@ def test_a_setup_only_pull_ignores_history_catalogue_damage(pushed, tmp_path,
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True, category="knowledge"), home_b) == 0, \
+    assert pull_cmd.run(ns(apply=True, category="knowledge"), home_b) == 0, \
         "a Setup-only pull flagged damage in a catalogue it was told to skip"
     assert "could not read" not in capsys.readouterr().out
 
-    assert sync.pull(ns(apply=True), home_b) == 2, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 2, \
         "the default pull stopped flagging the same damage"
     assert "could not read" in capsys.readouterr().out
 
@@ -603,7 +604,7 @@ def test_a_manifest_category_carryon_does_not_know_refuses_the_setup(paired, cap
                "claude/keybindings.json": '{"ok": true}\n'})
     capsys.readouterr()
 
-    code = sync.pull(ns(apply=True, category="config"), paired.home_b)
+    code = pull_cmd.run(ns(apply=True, category="config"), paired.home_b)
     out = capsys.readouterr().out
 
     # One parser reads the MANIFEST (docs/simplify-plan.md, abstraction 3): a
@@ -626,7 +627,7 @@ def test_a_default_sync_names_the_setup_it_leaves_once(partner, capsys):
     sync does rather than as a category nobody chose."""
     for apply in (False, True):
         capsys.readouterr()
-        assert sync.sync(ns(apply=apply), partner) == 0
+        assert pull_cmd.sync(ns(apply=apply), partner) == 0
         out = capsys.readouterr().out
         lines = out.splitlines()
         assert lines.count(SETUP_NOT_SYNCED) == 1, out
@@ -640,12 +641,12 @@ def test_a_default_sync_names_the_setup_it_leaves_once(partner, capsys):
 
 def test_sync_history_says_the_same(partner, capsys):
     capsys.readouterr()
-    assert sync.sync(ns(apply=True, category="history"), partner) == 0
+    assert pull_cmd.sync(ns(apply=True, category="history"), partner) == 0
     assert capsys.readouterr().out.splitlines().count(SETUP_NOT_SYNCED) == 1
 
 
 def test_the_halves_alone_keep_their_own_line(partner, capsys):
-    for half in (sync.pull, sync.push):
+    for half in (pull_cmd.run, push_cmd.run):
         capsys.readouterr()
         half(ns(apply=True, category="history"), partner)
         out = capsys.readouterr().out
@@ -660,12 +661,12 @@ def test_the_dry_run_caveat_is_honest_when_the_setup_travels(partner, capsys):
     so the real push can publish different Setup content than the plan
     showed. Each half-set gets the sentence that is true of it."""
     capsys.readouterr()
-    assert sync.sync(ns(apply=False), partner) in (0, 1)
+    assert pull_cmd.sync(ns(apply=False), partner) in (0, 1)
     history_only = capsys.readouterr().out
     assert "can only carry more" in history_only
     assert "can replace Setup files" not in history_only
 
-    assert sync.sync(ns(apply=False, category="all"), partner) in (0, 1, 2)
+    assert pull_cmd.sync(ns(apply=False, category="all"), partner) in (0, 1, 2)
     widened = capsys.readouterr().out
     assert "can replace Setup files" in widened, \
         "the widened dry run kept the History-only reassurance"

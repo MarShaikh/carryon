@@ -18,7 +18,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon.manifest import Manifest  # noqa: E402
-from carryon import capture, keyring, rekey, setup, sync  # noqa: E402
+from carryon import capture, keyring, rekey, setup  # noqa: E402
+from carryon.commands import init as init_cmd, push as push_cmd  # noqa: E402
 from tests.test_sync import (PROJ_REL, UUID_A, UUID_E, build_home_a,  # noqa: E402
                              e_line, jline, ns)
 
@@ -54,13 +55,13 @@ def home(tmp_path, capsys):
     orphan = claude / "projects" / ORPHAN / "memory"
     orphan.mkdir(parents=True)
     (orphan / "MEMORY.md").write_text("A note.\n")
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     capsys.readouterr()
     return home
 
 
 def push(home, capsys, **kw):
-    code = sync.push(ns(**kw), home)
+    code = push_cmd.run(ns(**kw), home)
     return code, capsys.readouterr().out
 
 

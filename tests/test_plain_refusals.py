@@ -17,7 +17,9 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config, crypto, keyring  # noqa: E402
-from carryon import prompting, resolve, sync  # noqa: E402
+from carryon import pairing  # noqa: E402
+from carryon import prompting, resolve  # noqa: E402
+from carryon.commands import common, init as init_cmd, pair as pair_cmd  # noqa: E402
 from tests import capturing  # noqa: E402
 from tests.test_capture import build_home  # noqa: E402
 
@@ -54,7 +56,7 @@ def refusal(call) -> str:
 
 
 def test_a_keyless_push_points_at_capture(tmp_path):
-    message = refusal(lambda: sync._require_master(bare(tmp_path),
+    message = refusal(lambda: common.require_master(bare(tmp_path),
                                                    for_push=True))
     assert message.endswith(
         ". For an unencrypted copy of this Setup instead, run `carryon "
@@ -65,7 +67,7 @@ def test_a_keyless_push_points_at_capture(tmp_path):
 def test_init_on_a_machine_with_a_key(tmp_path):
     home = bare(tmp_path)
     keyring.store_master(b"\x01" * crypto.MASTER_BYTES, home=home)
-    message = refusal(lambda: sync.init(ns(dest=str(tmp_path / "a")), home))
+    message = refusal(lambda: init_cmd.run(ns(dest=str(tmp_path / "a")), home))
     assert message == (
         "this machine already holds a master key, so it is already set up. "
         "To start over, remove the key from the keychain (service 'carryon') "
@@ -74,7 +76,7 @@ def test_init_on_a_machine_with_a_key(tmp_path):
 
 def test_recover_without_a_terminal(tmp_path, monkeypatch):
     monkeypatch.setattr(prompting, "available", lambda: False)
-    message = refusal(lambda: sync.init(
+    message = refusal(lambda: init_cmd.run(
         ns(recover=True, dest=str(tmp_path / "a")), bare(tmp_path)))
     assert message == ("--recover needs a terminal, because the recovery key "
                        "is typed at a prompt. Nothing was stored."), message
@@ -89,7 +91,7 @@ def test_recover_over_objects_with_no_index(tmp_path, monkeypatch, capsys):
     dest.write(archive.PREFIX + "/setups/machine-a.tar.enc", b"sealed")
     dest.delete(archive.INDEX_KEY)
     a_terminal(monkeypatch, key)
-    message = refusal(lambda: sync.init(
+    message = refusal(lambda: init_cmd.run(
         ns(recover=True, dest=spec, machine="machine-b"), home))
     assert message == (
         f"there is no Index at {dest.describe()}, but there are carryon "
@@ -101,8 +103,8 @@ def test_recover_over_objects_with_no_index(tmp_path, monkeypatch, capsys):
 
 def test_join_without_dest_or_terminal(tmp_path, monkeypatch):
     monkeypatch.setattr(prompting, "available", lambda: False)
-    message = refusal(lambda: sync.init(
-        ns(join=sync.new_pairing_code()), bare(tmp_path)))
+    message = refusal(lambda: init_cmd.run(
+        ns(join=pairing.new_pairing_code()), bare(tmp_path)))
     assert message == ("--join needs --dest: name the Destination the paired "
                        "machine uses. Nothing was stored, and the code is "
                        "still good."), message
@@ -113,9 +115,9 @@ def test_join_without_dest_or_terminal(tmp_path, monkeypatch):
 
 def pair_output(tmp_path, capsys, spec) -> str:
     home = bare(tmp_path)
-    assert sync.init(ns(dest=spec, machine="machine-a"), home) == 0
+    assert init_cmd.run(ns(dest=spec, machine="machine-a"), home) == 0
     capsys.readouterr()
-    assert sync.pair(ns(), home) == 0
+    assert pair_cmd.run(ns(), home) == 0
     return capsys.readouterr().out
 
 
@@ -143,7 +145,7 @@ def test_resolve_on_a_transcript(tmp_path):
     from tests.test_residue_base import UUID_1, build_home as residue_home
     from tests.test_residue_base import project_dir
     home = residue_home(tmp_path, "home_a")
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     transcript = project_dir(home) / (UUID_1 + ".jsonl")
     message = refusal(lambda: resolve.run(ns(paths=[str(transcript)]), home))
     assert message == (

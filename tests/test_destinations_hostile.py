@@ -59,7 +59,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, keyring, rekey, sync  # noqa: E402
+from carryon import archive, keyring, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.base import parse_key  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
@@ -1546,18 +1547,18 @@ def test_a_whole_journey_runs_against_a_git_remote(tmp_path, capsys):
     spec = "git:" + str(origin)
 
     home_a = build_claude_home(tmp_path, "home_a")
-    assert sync.init(ns(dest=spec, machine="mac-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=spec, machine="mac-a"), home_a) == 0
     assert re.search(RECOVERY_KEY, capsys.readouterr().out)
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
 
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     home_b = build_claude_home(tmp_path, "home_b")
-    assert sync.init(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
+    assert init_cmd.run(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     landed = (home_b / ".claude" / "projects"
@@ -1585,9 +1586,9 @@ def test_the_same_journey_survives_a_remote_somebody_else_commits_to(tmp_path,
     spec = "git:" + str(origin)
 
     home_a = build_claude_home(tmp_path, "home_a")
-    assert sync.init(ns(dest=spec, machine="mac-a"), home_a) == 0
-    assert sync.push(ns(apply=True), home_a) == 0
-    assert sync.pair(ns(), home_a) == 0
+    assert init_cmd.run(ns(dest=spec, machine="mac-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     work = worktree(tmp_path, origin)
@@ -1599,9 +1600,9 @@ def test_the_same_journey_survives_a_remote_somebody_else_commits_to(tmp_path,
     commit_all(work, "planted by somebody else")
 
     home_b = build_claude_home(tmp_path, "home_b")
-    assert sync.init(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
+    assert init_cmd.run(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
     capsys.readouterr()
-    code_out = sync.pull(ns(apply=True), home_b)
+    code_out = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     assert code_out in (0, 1), out
@@ -1618,7 +1619,7 @@ def test_the_same_journey_survives_a_remote_somebody_else_commits_to(tmp_path,
     # and A can still push into the repository somebody else has been
     # committing to: a planted object is one object, not the Archive
     (home_a / ".claude" / "CLAUDE.md").write_text("Answer at length.\n")
-    assert sync.push(ns(apply=True), home_a) == 0, capsys.readouterr().out
+    assert push_cmd.run(ns(apply=True), home_a) == 0, capsys.readouterr().out
 
 
 def test_the_clone_directory_is_answered_for_and_not_only_its_parent(tmp_path):
@@ -2016,14 +2017,14 @@ def test_a_join_over_an_undeletable_pairing_blob_says_the_code_is_still_live(
     store = install_rclone_store(tmp_path, monkeypatch)
     spec = "rclone:fakeremote:archive"
     home_a = build_claude_home(tmp_path, "home_a")
-    assert sync.init(ns(dest=spec, machine="box-a"), home_a) == 0
-    assert sync.push(ns(apply=True), home_a) == 0
-    sync.pair(ns(), home_a)
+    assert init_cmd.run(ns(dest=spec, machine="box-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
+    pair_cmd.run(ns(), home_a)
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     store.deletefile_removes_nothing(only="/pair/")
     home_b = build_claude_home(tmp_path, "home_b")
-    assert sync.init(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
+    assert init_cmd.run(ns(dest=spec, join=code, machine="box-b"), home_b) == 0
     out = capsys.readouterr().out
 
     assert "still" in out.lower() or "live" in out.lower(), (

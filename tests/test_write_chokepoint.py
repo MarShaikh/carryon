@@ -43,7 +43,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (config, fs, history,  # noqa: E402
-                     keyring, sync)
+                     keyring)
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
 from tests import capturing  # noqa: E402
 from tests.hostile_archive import (GOOD_SETTINGS, build_home_a,  # noqa: E402
@@ -78,7 +79,7 @@ def initialised(tmp_path, home=None):
     """A machine with a Destination and a key, ready to push."""
     home = home or build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     return home, dest_spec
 
 
@@ -97,7 +98,7 @@ def test_a_push_stages_no_plaintext_setup_on_disk(tmp_path, capsys):
     victim = victim_tree(tmp_path)
     (home / ".carryon" / "staging").symlink_to(victim)
 
-    code = sync.push(ns(apply=True, category="config,capability,knowledge"), home)
+    code = push_cmd.run(ns(apply=True, category="config,capability,knowledge"), home)
     report = capsys.readouterr().out
 
     assert code == 0, report
@@ -236,8 +237,8 @@ def setup_archive(tmp_path):
     """machine-a pushes a Setup; machine-b is paired and about to pull."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="config,capability,knowledge"),
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="config,capability,knowledge"),
                      home_a) == 0
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
@@ -265,7 +266,7 @@ def test_force_writes_through_a_dotfiles_link_that_leaves_home(tmp_path,
     (home_b / ".claude" / "settings.json").unlink()
     (home_b / ".claude" / "settings.json").symlink_to(managed)
 
-    code = sync.pull(ns(apply=True, force=True), home_b)
+    code = pull_cmd.run(ns(apply=True, force=True), home_b)
     report = capsys.readouterr().out
 
     assert code == 0, report

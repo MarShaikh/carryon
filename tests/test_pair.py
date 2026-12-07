@@ -25,7 +25,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, crypto, keyring, sync  # noqa: E402
+from carryon import pairing  # noqa: E402
+from carryon import archive, crypto, keyring  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 CODE_SHAPE = r"[A-Z0-9]{4}(?:-[A-Z0-9]{4}){3}"
@@ -52,12 +54,12 @@ def paired_machine(tmp_path):
     home = tmp_path / "home_a"
     home.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     return home, dest_spec
 
 
 def mint(home, capsys) -> str:
-    sync.pair(ns(), home)
+    pair_cmd.run(ns(), home)
     return PAIR_CODE.search(capsys.readouterr().out).group(1)
 
 
@@ -72,10 +74,10 @@ def fresh_home(tmp_path, name) -> pathlib.Path:
 
 def test_codes_are_sixteen_unambiguous_chars_shown_grouped():
     for _ in range(64):
-        code = sync.new_pairing_code()
+        code = pairing.new_pairing_code()
         assert re.fullmatch(CODE_SHAPE, code), \
             "16 characters as XXXX-XXXX-XXXX-XXXX, always"
-        assert set(code.replace("-", "")) <= set(sync.PAIR_ALPHABET)
+        assert set(code.replace("-", "")) <= set(pairing.PAIR_ALPHABET)
         assert not set("ILOU") & set(code), \
             "the alphabet leaves out the characters people misread"
 
@@ -83,8 +85,8 @@ def test_codes_are_sixteen_unambiguous_chars_shown_grouped():
 def test_a_code_splits_into_a_public_locator_and_a_secret():
     """Six characters name the object, ten wrap the key, and the display
     form is just the two concatenated."""
-    code = sync.new_pairing_code()
-    locator, secret = sync.parse_pairing_code(code)
+    code = pairing.new_pairing_code()
+    locator, secret = pairing.parse_pairing_code(code)
     assert locator + secret == code.replace("-", "")
     assert len(locator) == 6 and len(secret) == 10
 
@@ -93,15 +95,15 @@ def test_parsing_tolerates_case_hyphens_and_spacing():
     for typed in ("ABCD-EFGH-JKMN-PQRS", "abcd-efgh-jkmn-pqrs",
                   "ABCDEFGHJKMNPQRS", "abcd efgh jkmn pqrs",
                   " ab cd-EF gh-JKMN-pqrs "):
-        assert sync.parse_pairing_code(typed) == ("ABCDEF", "GHJKMNPQRS")
+        assert pairing.parse_pairing_code(typed) == ("ABCDEF", "GHJKMNPQRS")
 
 
 def test_parsing_forgives_the_characters_the_alphabet_leaves_out():
     """I and L are read as 1 and O as 0, because that is the direction a
     hurried reader mistypes them - the alphabet emits none of the three."""
-    assert sync.parse_pairing_code("A1CD-EFGH-JKMN-PQR0") == \
-        sync.parse_pairing_code("AlCD-EFGH-JKMN-PQRO")
-    assert sync.parse_pairing_code("AICD-EFGH-JKMN-PQRO") == \
+    assert pairing.parse_pairing_code("A1CD-EFGH-JKMN-PQR0") == \
+        pairing.parse_pairing_code("AlCD-EFGH-JKMN-PQRO")
+    assert pairing.parse_pairing_code("AICD-EFGH-JKMN-PQRO") == \
         ("A1CDEF", "GHJKMNPQR0")
 
 
@@ -113,7 +115,7 @@ def test_a_malformed_code_fails_before_the_destination_is_touched(tmp_path):
     for bad in ("ABCD-EFGH", "ABCD-EFGH-JKMN-PQR", "ABCD-EFGH-JKMN-PQRST",
                 "ABCD-EFGH-JKMN-PQR!", "-- --"):
         with pytest.raises(SystemExit) as exc:
-            sync.init(ns(join=bad, dest=nowhere), home)
+            init_cmd.run(ns(join=bad, dest=nowhere), home)
         message = str(exc.value)
         assert "pairing code" in message
         assert "XXXX-XXXX-XXXX-XXXX" in message, \
@@ -126,7 +128,7 @@ def test_join_accepts_a_mangled_but_correct_code(tmp_path, capsys):
 
     home_b = fresh_home(tmp_path, "home_b")
     mangled = code.replace("-", "").lower()
-    assert sync.init(ns(dest=dest_spec, join=mangled, machine="machine-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=mangled, machine="machine-b"),
                      home_b) == 0
     assert keyring.fetch_master(home=home_b) == \
         keyring.fetch_master(home=home_a)
@@ -143,11 +145,11 @@ def test_an_expired_code_is_rejected_and_still_deleted(tmp_path, capsys,
     code = mint(home_a, capsys)
 
     real_now = time.time()
-    monkeypatch.setattr(sync.time, "time",
-                        lambda: real_now + sync.PAIRING_TTL_SECONDS + 60)
+    monkeypatch.setattr(time, "time",
+                        lambda: real_now + pairing.PAIRING_TTL_SECONDS + 60)
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert "expired" in str(exc.value)
     assert "24" in str(exc.value), "the message states the lifetime"
@@ -166,8 +168,8 @@ def test_a_code_that_will_not_unwrap_does_not_burn_the_blob(tmp_path):
     secret half, a damaged blob - the failure must leave the object in
     place: deleting here would let a typo cost the user the code that
     works."""
-    code = sync.parse_pairing_code(sync.new_pairing_code())
-    other = sync.parse_pairing_code(sync.new_pairing_code())
+    code = pairing.parse_pairing_code(pairing.new_pairing_code())
+    other = pairing.parse_pairing_code(pairing.new_pairing_code())
 
     dest_root = tmp_path / "archive"
     dest = DirectoryDestination(dest_root)
@@ -179,7 +181,7 @@ def test_a_code_that_will_not_unwrap_does_not_burn_the_blob(tmp_path):
 
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=str(dest_root), join=code.locator + code.secret,
+        init_cmd.run(ns(dest=str(dest_root), join=code.locator + code.secret,
                      machine="machine-b"), home_b)
 
     assert "wrong or expired code" in str(exc.value)
@@ -197,12 +199,12 @@ def test_a_used_code_gets_a_clear_message_the_second_time(tmp_path, capsys):
     mint(home_a, capsys)  # a second outstanding code keeps the Archive alive
 
     home_b = fresh_home(tmp_path, "home_b")
-    assert sync.init(ns(dest=dest_spec, join=used, machine="machine-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=used, machine="machine-b"),
                      home_b) == 0
 
     home_c = fresh_home(tmp_path, "home_c")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=used, machine="machine-c"), home_c)
+        init_cmd.run(ns(dest=dest_spec, join=used, machine="machine-c"), home_c)
 
     assert "already used" in str(exc.value)
     assert "carryon pair" in str(exc.value), \
@@ -220,7 +222,7 @@ def test_join_against_nothing_names_the_spec_it_tried(tmp_path):
     home_b = fresh_home(tmp_path, "home_b")
     nowhere = str(tmp_path / "nowhere")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=nowhere, join=A_CODE, machine="machine-b"),
+        init_cmd.run(ns(dest=nowhere, join=A_CODE, machine="machine-b"),
                   home_b)
     message = str(exc.value)
     assert nowhere in message, "the message names the spec it tried"

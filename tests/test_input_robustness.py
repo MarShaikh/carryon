@@ -39,7 +39,8 @@ from carryon import state  # noqa: E402
 from carryon import setup, setup_legs, tars  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import (archive, config, destinations,  # noqa: E402
-                     keyring, manifest, rekey, restore, sync)
+                     keyring, manifest, rekey, restore)
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (SETUP_CATEGORIES,  # noqa: E402
                                    reread_setup, reseal_setup, stored_setup)
@@ -133,8 +134,8 @@ def archived(tmp_path, capsys):
     """machine-a has pushed a whole Snapshot; machine-b is paired to pull."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
@@ -220,8 +221,8 @@ def pushed_setup(tmp_path):
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     return types.SimpleNamespace(home=home, dest_spec=dest_spec,
                                  dest_root=tmp_path / "archive")
 
@@ -254,7 +255,7 @@ def test_a_stored_manifest_string_that_will_not_encode_still_merges(
     assert all(ord(c) < 128 for c in raw), \
         "the plant is meant to be ordinary ASCII on disk"
 
-    assert sync.push(ns(apply=True, category="config"),
+    assert push_cmd.run(ns(apply=True, category="config"),
                      pushed_setup.home) == 0, \
         f"{what} that will not encode ended the push"
 
@@ -275,7 +276,7 @@ def test_a_stored_manifest_the_push_can_render_still_carries_its_agents(
         "codex": {"name": "Codex", "items": [], "excluded": []}},
         pushed_setup.home)
 
-    assert sync.push(ns(apply=True, category="config"), pushed_setup.home) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), pushed_setup.home) == 0
     capsys.readouterr()
 
     stored = reread_setup(pushed_setup.dest_root, "machine-a")
@@ -310,7 +311,7 @@ def test_an_index_cwd_that_is_not_a_string_is_refused_before_the_pull_writes(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert "cwd" in out, "the refusal does not name the field"
@@ -344,7 +345,7 @@ def test_an_index_main_path_that_is_not_a_string_is_refused_on_the_pull_leg(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert "main_path" in out, "the refusal does not name the field"
@@ -377,7 +378,7 @@ def test_an_index_main_path_that_is_not_a_string_is_refused_on_the_push_leg(
     dest = destinations.from_spec(archived.dest_spec, archived.home_a)
     stored_before = dest.read(archive.session_key(master, U2))
 
-    assert sync.push(ns(apply=True), archived.home_a) == 0
+    assert push_cmd.run(ns(apply=True), archived.home_a) == 0
     out = capsys.readouterr().out
 
     assert f"\n  {U2} (claude-code): " in out, \
@@ -400,7 +401,7 @@ def test_an_index_agent_that_is_not_a_string_is_refused_rather_than_raised(
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), archived.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 2
     out = capsys.readouterr().out
 
     assert "agent" in out, "the refusal does not name the field"
@@ -426,13 +427,13 @@ def test_a_session_pushed_without_a_cwd_still_pulls(tmp_path, capsys):
     (project / (U1 + ".jsonl")).write_text(
         jline({"type": "user", "text": "no cwd was ever recorded here"}))
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 0, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 0, \
         "a Session carryon itself pushed without a cwd stopped the pull"
     out = capsys.readouterr().out
     assert U1 in out and "cwd" in out, \
@@ -449,7 +450,7 @@ def test_an_index_entry_this_carryon_never_wrote_still_pulls(archived, capsys):
     tamper_index(archived, lambda index: index.sessions[U2].update(
         {"pushed_by": {"future": True}, "main_size": None}))
 
-    assert sync.pull(ns(apply=True), archived.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), archived.home_b) == 0
     assert restored_sessions(archived.home_b) == {U1, U2}, \
         "an Index from a newer carryon stopped restoring"
 
@@ -467,7 +468,7 @@ def deep_json(depth=200000) -> str:
 @pytest.fixture
 def configured(tmp_path):
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     return home
 
 
@@ -557,7 +558,7 @@ def test_a_config_that_will_not_read_stops_a_subcommand_with_a_sentence(
     path.mkdir()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), configured)
+        push_cmd.run(ns(apply=True), configured)
 
     assert str(path) in str(exc.value)
 
@@ -578,7 +579,7 @@ def test_state_nested_past_the_recursion_limit_is_nothing_seen_yet(
     assert state.load(configured, "dir:whatever").revision == 0
     assert "state.json" in capsys.readouterr().out, \
         "an unreadable high-water mark weakened a check without a word"
-    assert sync.push(ns(apply=True), configured) == 0, \
+    assert push_cmd.run(ns(apply=True), configured) == 0, \
         "a malformed high-water mark stopped a push"
 
 
@@ -658,7 +659,7 @@ def test_a_transcript_line_with_a_surrogate_escape_does_not_brick_the_archive(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     cwd = str(home / PROJ_TWO)
     main = (home / ".claude" / "projects"
             / rekey.encode_project_dir(cwd) / (U2 + ".jsonl"))
@@ -668,14 +669,14 @@ def test_a_transcript_line_with_a_surrogate_escape_does_not_brick_the_archive(
     main.write_text(main.read_text() + planted)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home) == 0, \
+    assert push_cmd.run(ns(apply=True), home) == 0, \
         "a surrogate escape in one Transcript line ended the push"
 
     # The Index is what a half-finished push leaves missing, so the proof is
     # another machine reading the Archive rather than the exit status alone.
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert restored_sessions(home_b) == {U1, U2}, \
         "the Archive was sealed without the Session that held the surrogate"
     landed = [p for p in (home_b / ".claude" / "projects").rglob("*.jsonl")
@@ -695,19 +696,19 @@ def test_a_transcript_line_nested_past_the_recursion_limit_still_pushes(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     cwd = str(home / PROJ_TWO)
     main = (home / ".claude" / "projects"
             / rekey.encode_project_dir(cwd) / (U2 + ".jsonl"))
     main.write_text(deep_json(20000) + "\n" + main.read_text())
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home) == 0, \
+    assert push_cmd.run(ns(apply=True), home) == 0, \
         "one unparsable Transcript line ended the push"
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert U2 in restored_sessions(home_b), \
         "the Session was carried without the cwd its second line records"
     landed = [p for p in (home_b / ".claude" / "projects").rglob("*.jsonl")
@@ -803,12 +804,12 @@ def test_the_state_warning_is_said_once_per_command_not_once_per_process(
     bound besides."""
     state.path(configured).write_text(deep_json())
 
-    assert sync.push(ns(apply=True), configured) == 0
+    assert push_cmd.run(ns(apply=True), configured) == 0
     assert "state.json" in capsys.readouterr().out
     # Written again because the first push repaired it: what is under test is
     # the set that remembers having said it, not the file.
     state.path(configured).write_text(deep_json())
-    assert sync.push(ns(apply=True), configured) == 0
+    assert push_cmd.run(ns(apply=True), configured) == 0
     assert "state.json" in capsys.readouterr().out, \
         "the second command in the same process said nothing about the mark"
 
@@ -832,18 +833,18 @@ def test_a_session_uuid_a_filename_can_hold_is_escaped_in_the_report(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     cwd = str(home / PROJ_ONE)
     project = home / ".claude" / "projects" / rekey.encode_project_dir(cwd)
     weird = "33333333-3333-4333-8333-3333333\x1b[2J3"
     (project / (weird + ".jsonl")).write_text(jline({"cwd": cwd,
                                                      "type": "meta"}))
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True, verbose=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True, verbose=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert "\\x1b" in out, "the Index key went into the report unescaped"
@@ -868,7 +869,7 @@ def test_a_transcript_cwd_this_machine_cannot_spell_does_not_brick_the_archive(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     cwd = str(home / PROJ_TWO)
     main = (home / ".claude" / "projects"
             / rekey.encode_project_dir(cwd) / (U2 + ".jsonl"))
@@ -884,12 +885,12 @@ def test_a_transcript_cwd_this_machine_cannot_spell_does_not_brick_the_archive(
     (memory / "MEMORY.md").write_text("notes\n")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home) == 0, \
+    assert push_cmd.run(ns(apply=True), home) == 0, \
         "a cwd this machine cannot encode ended the push"
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert U1 in restored_sessions(home_b), \
         "the Archive was sealed without the Session pushed before the bad one"
 
@@ -939,7 +940,7 @@ def test_a_transcript_this_machine_cannot_read_is_reported_not_raised(
         return
     capsys.readouterr()
     try:
-        assert sync.push(ns(apply=True), home) == 0
+        assert push_cmd.run(ns(apply=True), home) == 0
         out = capsys.readouterr().out
     finally:
         main.chmod(0o644)
@@ -963,7 +964,7 @@ def test_a_project_directory_this_machine_cannot_list_is_reported(
         return
     capsys.readouterr()
     try:
-        assert sync.push(ns(apply=True), home) == 0
+        assert push_cmd.run(ns(apply=True), home) == 0
         out = capsys.readouterr().out
     finally:
         project.chmod(0o755)
@@ -983,7 +984,7 @@ def test_a_projects_root_this_machine_cannot_list_is_reported(
         return
     capsys.readouterr()
     try:
-        assert sync.push(ns(apply=True), home) == 0
+        assert push_cmd.run(ns(apply=True), home) == 0
         out = capsys.readouterr().out
     finally:
         root.chmod(0o755)
@@ -1009,8 +1010,8 @@ def test_a_memory_file_this_machine_cannot_read_does_not_end_a_pull(
                      if p.is_dir())
     (project_a / "memory").mkdir()
     (project_a / "memory" / "MEMORY.md").write_text("machine-a's notes\n")
-    assert sync.push(ns(apply=True), home_a) == 0
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     capsys.readouterr()
 
     memory = next((home_b / ".claude" / "projects").rglob("MEMORY.md"))
@@ -1020,7 +1021,7 @@ def test_a_memory_file_this_machine_cannot_read_does_not_end_a_pull(
     if not unreadable(memory):
         return
     try:
-        assert sync.pull(ns(apply=True), home_b) == 0
+        assert pull_cmd.run(ns(apply=True), home_b) == 0
         out = capsys.readouterr().out
     finally:
         memory.chmod(0o644)
@@ -1072,13 +1073,13 @@ def test_a_master_key_that_will_not_read_never_becomes_a_keyless_push(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
-    assert sync.push(ns(apply=True), home) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
+    assert push_cmd.run(ns(apply=True), home) == 0
     break_master_key(home)
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), home)
+        push_cmd.run(ns(apply=True, category="config"), home)
 
     assert "master.key" in str(exc.value), "the refusal does not name the file"
 
@@ -1097,7 +1098,7 @@ def test_init_does_not_mint_a_fresh_master_key_over_one_it_cannot_read(
     """
     home = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     real = keyring.fetch_master(home=home)
     path = home / ".carryon" / "master.key"
     path.unlink()
@@ -1107,7 +1108,7 @@ def test_init_does_not_mint_a_fresh_master_key_over_one_it_cannot_read(
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+        init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
 
     assert "master.key" in str(exc.value), "the refusal does not name the file"
     assert not elsewhere.exists(), \
@@ -1138,7 +1139,7 @@ def test_the_high_water_mark_is_never_written_through_a_link(configured,
     path.symlink_to(elsewhere)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), configured) == 0, \
+    assert push_cmd.run(ns(apply=True), configured) == 0, \
         "an unwritable high-water mark stopped a push"
     out = capsys.readouterr().out
 

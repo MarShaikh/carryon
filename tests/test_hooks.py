@@ -25,7 +25,8 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from carryon import archive, keyring, lock, sync  # noqa: E402
+from carryon import archive, keyring, lock  # noqa: E402
+from carryon.commands import init as init_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.test_sync import (UUID_A, UUID_C, UUID_E, UUID_F,  # noqa: E402
                              build_home_a, ns)
@@ -57,7 +58,7 @@ def machine(tmp_path):
     pushed yet."""
     home = build_home_a(tmp_path)
     spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=spec, machine="machine-a"), home) == 0
+    assert init_cmd.run(ns(dest=spec, machine="machine-a"), home) == 0
     project = tmp_path / "some-project"
     project.mkdir()
     return home, spec, project
@@ -140,7 +141,7 @@ def test_a_typed_push_waits_for_the_lock_then_names_it(machine):
     with held_elsewhere(home):
         started = time.monotonic()
         with pytest.raises(SystemExit) as refused:
-            sync.push(ns(apply=True), home)
+            push_cmd.run(ns(apply=True), home)
         took = time.monotonic() - started
 
     assert took >= lock.TYPED_WAIT

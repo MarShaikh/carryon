@@ -32,7 +32,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import tars  # noqa: E402
-from carryon import archive, crypto, keyring, sync  # noqa: E402
+from carryon import archive, crypto, keyring  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_SETTINGS, SETUP_CATEGORIES,
     build_home_a, build_home_b, file_keyring, link_home, ns, paired,
@@ -47,7 +48,7 @@ def pull_report(home, capsys, code: int = 0) -> str:
     run from one that restored. 2 is an applied run that refused, the number
     `push` already uses for a Setup it would not publish.
     """
-    assert sync.pull(ns(apply=True), home) == code
+    assert pull_cmd.run(ns(apply=True), home) == code
     return capsys.readouterr().out
 
 
@@ -147,7 +148,7 @@ def test_a_replayed_sealed_setup_is_refused_on_pull(paired, capsys):
     # machine-a tightens something and pushes again.
     (paired.home_a / ".claude" / "settings.json").write_text(
         '{"model": "opus", "permissions": "strict"}')
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES),
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES),
                      paired.home_a) == 0
     # The Destination serves the superseded object back in its place.
     stored_object(paired.dest_root).write_bytes(old)
@@ -171,12 +172,12 @@ def test_a_partial_push_refuses_to_launder_a_replayed_setup(paired, capsys):
     old = stored_object(paired.dest_root).read_bytes()
     (paired.home_a / ".claude" / "settings.json").write_text(
         '{"model": "opus", "permissions": "strict"}')
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES),
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES),
                      paired.home_a) == 0
     stored_object(paired.dest_root).write_bytes(old)
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), paired.home_a)
+        push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "current" in str(exc.value) or "earlier" in str(exc.value)
     assert stored_object(paired.dest_root).read_bytes() == old, \
@@ -197,7 +198,7 @@ def test_a_partial_push_onto_a_setup_it_cannot_open_is_refused(paired,
     damaged = stored_object(paired.dest_root).read_bytes()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), paired.home_a)
+        push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "refusing a partial Setup push" in str(exc.value)
     assert "integrity check" in str(exc.value), \
@@ -219,7 +220,7 @@ def test_a_partial_push_is_refused_when_the_destination_fails_to_serve(
     monkeypatch.setattr(archive, "get_setup", failing)
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), paired.home_a)
+        push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "connection reset" in str(exc.value)
     assert stored_object(paired.dest_root).read_bytes() == before
@@ -233,7 +234,7 @@ def test_a_partial_push_is_refused_when_the_indexed_setup_was_deleted(
     stored_object(paired.dest_root).unlink()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), paired.home_a)
+        push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "refusing a partial Setup push" in str(exc.value)
     assert "records" in str(exc.value)
@@ -246,11 +247,11 @@ def test_a_first_partial_push_still_writes_what_it_captured(tmp_path,
     no Index record of one, there is nothing to overlay onto, and a partial
     push is how a machine sends its first category."""
     home_a = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"),
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"),
               home_a)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="config"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), home_a) == 0
 
     assert "nothing to overlay onto" in capsys.readouterr().out
     assert stored_object(tmp_path / "archive").exists()

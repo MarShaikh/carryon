@@ -10,17 +10,17 @@ here so neither can be passed where the other belongs.
 
 A leaf over crypto and the stdlib: it knows what a pairing code and a pairing
 payload are, and nothing about Destinations, Archives or commands. `pair` and
-`init --join` are commands and stay in sync.py, which sequences them.
+`init --join` are commands (commands/pair.py).
 """
-
-from __future__ import annotations
 
 import json
 import math
 import secrets as stdlib_secrets  # carryon.secrets is the scanner, not this
+from dataclasses import dataclass
 from typing import NamedTuple
 
-from . import crypto
+from carryon import crypto
+from carryon.model import is_object
 
 PAIRING_TTL_SECONDS = 24 * 3600
 
@@ -86,7 +86,30 @@ def new_pairing_code() -> str:
     return "-".join(raw[i:i + 4] for i in range(0, CODE_CHARS, 4))
 
 
-def _pairing_payload(raw: bytes) -> dict:
+@dataclass(frozen=True)
+class Payload:
+    """What a pairing blob hands the joining machine."""
+
+    master: bytes
+    created_at: float  # seconds since the epoch, on the paired machine's clock
+    index_revision: int  # the Index revision the paired machine had seen; 0 when unrecorded
+
+
+def dump_payload(master: bytes, created_at: float, index_revision: int) -> bytes:
+    return json.dumps({"master": master.hex(), "created_at": created_at,
+                       "index_revision": index_revision}).encode("utf-8")
+
+
+_TAMPERED = (
+    "that pairing blob did not open into a pairing payload. Most likely it is a wrong or "
+    "expired code that openssl happened not to reject: a pairing blob carries no authentication "
+    "tag (the joining machine has no key to check one with), so roughly one wrong code in 256 "
+    "gets this far. Failing that, the blob was tampered with or written by something other than "
+    "carryon. It was left in place either way; mint a fresh code with `carryon pair`, and delete "
+    "the old object if it stays broken.")
+
+
+def read_payload(raw: bytes) -> Payload:
     """A pairing payload, having proved it is one. SystemExit if it is not.
 
     The pairing blob is the one Archive object with no MAC - the machine
@@ -124,42 +147,25 @@ def _pairing_payload(raw: bytes) -> dict:
     same corruption-or-skew class as a damaged Archive object rather than an
     attack - and it takes the same named refusal.
     """
-    tampered = SystemExit(
-        "that pairing blob did not open into a pairing payload. Most likely "
-        "it is a wrong or expired code that openssl happened not to reject: "
-        "a pairing blob carries no authentication tag (the joining machine "
-        "has no key to check one with), so roughly one wrong code in 256 "
-        "gets this far. Failing that, the blob was tampered with or written "
-        "by something other than carryon. It was left in place either way; "
-        "mint a fresh code with `carryon pair`, and delete the old object if "
-        "it stays broken.")
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, RecursionError):
-        raise tampered
-    if not isinstance(payload, dict):
-        raise tampered
+        loaded: object = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise SystemExit(_TAMPERED) from None
+    found = _payload(loaded) if is_object(loaded) else None
+    if found is None:
+        raise SystemExit(_TAMPERED)
+    return found
+
+
+def _payload(loaded: dict[str, object]) -> Payload | None:
+    master, created, revision = (loaded.get("master"), loaded.get("created_at"),
+                                 loaded.get("index_revision", 0))
     try:
-        master = bytes.fromhex(payload["master"])
-    except (KeyError, TypeError, ValueError):
-        raise tampered
-    if len(master) != crypto.MASTER_BYTES:
-        raise tampered
-    payload["master_key"] = master
-    created = payload.get("created_at")
-    if (isinstance(created, bool) or not isinstance(created, (int, float))
-            or not math.isfinite(created)):
-        raise tampered
-    payload["created_at"] = float(created)
-    # The revision the pairing machine read, if this payload carries one.
-    # Absent or nonsensical reads as 'nothing known about this Archive'
-    # rather than a refusal: a pairing's job is to hand over the key, and a
-    # payload written by a carryon that predates the field is not a reason to
-    # leave a machine unable to join. What it costs is the freshness the
-    # joining machine would otherwise start with - see pair().
-    revision = payload.get("index_revision", 0)
-    if (isinstance(revision, bool) or not isinstance(revision, int)
-            or revision < 0):
-        revision = 0
-    payload["index_revision"] = revision
-    return payload
+        key = bytes.fromhex(master) if isinstance(master, str) else b""
+    except ValueError:
+        return None
+    if (len(key) != crypto.MASTER_BYTES or isinstance(created, bool)
+            or not isinstance(created, int | float) or not math.isfinite(created)):
+        return None
+    return Payload(key, float(created), revision if isinstance(revision, int)
+                   and not isinstance(revision, bool) and revision >= 0 else 0)
