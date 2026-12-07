@@ -47,10 +47,10 @@ import tomllib
 import urllib.parse
 import uuid as uuidlib
 
-from . import fs, config, history, rekey, secrets
+from . import fs, config, discovery, rekey, secrets
 from .adapters import ADAPTERS, is_installed
 from .text import printable
-from .session import _rel_to_home
+from .history import rel_to_home as _rel_to_home
 
 
 CHECKED_AGAINST = {"codex": "0.128", "claude-code": "2.1"}
@@ -235,7 +235,7 @@ def _issue_link(unknown, codex_versions, claude_version) -> str:
 def _plan(home):
     """(plans, skipped, unknown, codex versions) for every Codex Session."""
     codex = ADAPTERS["codex"]
-    found = history.discover(home, [codex])
+    found = discovery.discover(home, [codex])
     plans, skipped = [], []
     unknown, versions = collections.Counter(), set()
     for rel, why in found.unreadable:
@@ -243,8 +243,8 @@ def _plan(home):
     for rel in found.withheld:
         skipped.append((rel, config.WHY_STATE))
     identities = config.state_identities(home)
-    for session in found.sessions:
-        source = home / session.project_dir / session.main_path
+    for session in found.of("sessions"):
+        source = home / session.project_dir / session.main
         rel = _rel_to_home(source, home)
         if session.cwd is None:
             skipped.append((rel, "it recorded no project folder"))
@@ -260,7 +260,7 @@ def _plan(home):
         if not turns:
             skipped.append((rel, "it holds no conversation"))
             continue
-        session_id = target_id(session.uuid)
+        session_id = target_id(session.key)
         target = (home / ".claude" / "projects"
                   / rekey.encode_project_dir(session.cwd)
                   / f"{session_id}.jsonl")

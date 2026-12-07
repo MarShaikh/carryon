@@ -189,11 +189,6 @@ def save_index(dest: Destination, master_key: bytes, index: Index) -> None:
     index.revision += 1
 
 
-def needs_push(index: Index, uuid: str, tree_hash: str) -> bool:
-    entry = index.sessions.get(uuid)
-    return entry is None or entry.get("tree_hash") != tree_hash
-
-
 # --- probing a Destination (ADR-0011) ----------------------------------------------------------
 
 def occupied(dest: Destination) -> bool:

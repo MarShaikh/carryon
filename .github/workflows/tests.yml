@@ -76,8 +76,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
-        # the floor in pyproject.toml, and the newest carryon is right on (#50)
-        python: ["3.11", "3.13"]
+        # the floor in pyproject.toml, and the newest two: 3.14 changed what
+        # pathlib calls a suffix, which discovery had relied on (#50)
+        python: ["3.11", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     # a wedged fifo test would otherwise hold the job for six hours
     timeout-minutes: 30
@@ -118,7 +119,7 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  # All four suite jobs' coverage as one. A pull request fails here if the
+  # Every suite job's coverage as one. A pull request fails here if the
   # lines it changed in carryon/ are under 90% covered, or if the total falls
   # under fail_under in pyproject.toml. Tests a change did not add can still
   # cover it: the rule is about the lines, not about which file did it.

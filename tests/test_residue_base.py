@@ -457,15 +457,15 @@ def test_a_memory_file_written_mid_push_cannot_wedge_the_project(
     hold, and the binding check then refused that project on both legs for
     good."""
     from carryon import history
-    pack = history.pack_session
+    pack = history.pack
 
-    def racing_pack(residue, home):
-        (memory(home) / "notes.md").write_text("written mid-push\n")
-        return pack(residue, home)
+    def racing_pack(found):
+        (memory(pair.home_a) / "notes.md").write_text("written mid-push\n")
+        return pack(found)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    monkeypatch.setattr(history, "pack_session", racing_pack)
+    monkeypatch.setattr(history, "pack", racing_pack)
     assert sync.push(ns(apply=True), pair.home_a) == 0
-    monkeypatch.setattr(history, "pack_session", pack)
+    monkeypatch.setattr(history, "pack", pack)
 
     capsys.readouterr()
     assert sync.push(ns(apply=True), pair.home_a) == 0

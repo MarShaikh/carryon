@@ -366,30 +366,6 @@ def apply_to_bytes(data: bytes, rewrite) -> tuple:
     return new_text.encode("utf-8"), stats, True
 
 
-def read_cwd(jsonl_path) -> str | None:
-    """First 'cwd' value recorded in a Transcript, or None.
-
-    The recorded cwd is authoritative for where a Session belongs; the project
-    directory name is derived from it, never decoded (ADR-0006). Lines that do
-    not parse are skipped, not fatal - a Transcript can be truncated mid-write.
-
-    RecursionError is in that guard for the reason it is in _rewrite_jsonl's:
-    it is how json.loads answers a line nested past the interpreter's limit,
-    it is a RuntimeError rather than a ValueError, and skipping the line is
-    what this loop already does for every other line it cannot read.
-    """
-    with pathlib.Path(jsonl_path).open("r", encoding="utf-8",
-                                       errors="replace") as handle:
-        for line in handle:
-            try:
-                obj = json.loads(line)
-            except (ValueError, RecursionError):
-                continue
-            if isinstance(obj, dict) and isinstance(obj.get("cwd"), str):
-                return obj["cwd"]
-    return None
-
-
 _NON_ALNUM = re.compile(r"[^A-Za-z0-9]")
 
 
@@ -405,3 +381,127 @@ def encode_project_dir(cwd: str) -> str:
     a vendor changing this encoding is layout drift.
     """
     return _NON_ALNUM.sub("-", cwd)
+
+
+# --- moved from history.py: a rewrite that survives deep JSON -------------------
+
+
+def _add_stats(total, part):
+    """Two rekey stats records summed, either of which may be absent.
+
+    Both are frozen dataclasses of counters, so this needs no per-class case
+    and needs no revisiting when a counter is added to either.
+    """
+    if part is None:
+        return total
+    if total is None:
+        return part
+    return dataclasses.replace(total, **{
+        field.name: getattr(total, field.name) + getattr(part, field.name)
+        for field in dataclasses.fields(part)})
+
+
+def _line_by_line(text: str, rewrite):
+    """rekey's own line loop, with the guard the inner one is missing.
+
+    _rewrite_jsonl catches ValueError per line, which covers every way a line
+    can fail to parse except the cheapest one to write: json.loads answers
+    nesting past the interpreter's limit with RecursionError. One 200 KB line
+    of '[' in one local Transcript therefore ended a whole push. A line that
+    will not parse passes through unchanged, which is what rekey already does
+    for every other line that will not parse.
+    """
+    out, stats = [], None
+    for line in text.split("\n"):
+        try:
+            new_line, line_stats = rewrite(line)
+        except RecursionError:
+            new_line, line_stats = line, None
+        out.append(new_line)
+        stats = _add_stats(stats, line_stats)
+    return "\n".join(out), stats
+
+
+def rekeyed(data: bytes, rewrite) -> tuple:
+    """rekey.apply_to_bytes with the two ways an ordinary Transcript makes it
+    raise turned into answers. Returns (bytes, stats, is_utf8), as it does.
+
+    apply_to_bytes guards the DECODE - non-UTF-8 bytes come back unchanged -
+    and nothing guards the rewrite or the encode after it. Two ordinary inputs
+    reach both.
+
+    A JSON string may hold a '\\ud83d' escape: six ASCII characters on disk,
+    valid UTF-8, and what a tool writes when an emoji is truncated mid-pair by
+    an output limit. json.loads makes it a lone surrogate, rekey re-dumps
+    every CHANGED line with ensure_ascii=False, and encoding that strictly
+    raises - out of a push, after Session objects are on the Destination and
+    before the Index is sealed, which is the state a push must never leave.
+    Encoding it back as the six characters it arrived as is lossless here and
+    nowhere else: inside a JSON string literal
+    '\\ud83d' is the escape that parses to the same character, so the member
+    round-trips. A non-JSON member cannot hold a lone surrogate at all, since
+    a strict decode never produces one.
+
+    The other is a line nested past the recursion limit, which _line_by_line
+    answers.
+
+    Every re-keying call in carryon goes through here - both directions, all
+    three trees a Snapshot moves. The guard belongs one layer down in
+    rekey.apply_to_bytes; rekey is standalone by design and outside this
+    round's ownership, and this is the nearest boundary that catches every
+    caller at once rather than one call site at a time.
+    """
+    try:
+        return apply_to_bytes(data, rewrite)
+    except (UnicodeEncodeError, RecursionError):
+        pass
+    # Both of those happen after apply_to_bytes' decode, so these bytes are
+    # UTF-8 and the retry can take that for granted.
+    text = data.decode("utf-8")
+    try:
+        new_text, stats = rewrite(text)
+    except RecursionError:
+        new_text, stats = _line_by_line(text, rewrite)
+    try:
+        return new_text.encode("utf-8"), stats, True
+    except UnicodeEncodeError:
+        return new_text.encode("utf-8", "backslashreplace"), stats, True
+
+
+def canonical(rel: str, data: bytes, home: str | pathlib.Path) -> bytes:
+    """A History file's bytes in the Archive's machine-neutral form (ADR-0006)."""
+    def rewrite(text: str) -> tuple[str, object]:
+        if rel.endswith(".jsonl"):
+            return canonicalise_jsonl(text, home)
+        return canonicalise_text(text, home)
+    out: bytes = rekeyed(data, rewrite)[0]
+    return out
+
+
+def expanded(rel: str, data: bytes, home: str | pathlib.Path,
+             maps: tuple[tuple[str, str], ...] = ()) -> bytes:
+    """The inverse: '~' expanded against this home, then each --map pair."""
+    def rewrite(text: str) -> tuple[str, object]:
+        if rel.endswith(".jsonl"):
+            return expand_jsonl(text, home, maps)
+        return expand_text(text, home, maps)
+    out: bytes = rekeyed(data, rewrite)[0]
+    return out
+
+
+def canon_path(value: str, home: str | pathlib.Path) -> str:
+    """One path in the Archive's form: every spelling of the home becomes '~'."""
+    for form in home_forms(home):
+        if value == form:
+            return HOME_TOKEN
+        value = value.replace(form, HOME_TOKEN)
+    return value
+
+
+def expand_path(value: str, home: str | pathlib.Path,
+                maps: tuple[tuple[str, str], ...] = ()) -> str:
+    """A path from the Archive, as this machine spells it."""
+    local = str(home).rstrip("/")
+    out = local if value == HOME_TOKEN else value.replace(HOME_TOKEN + "/", local + "/")
+    mapped: str = apply_maps(out, maps)[0]
+    return mapped

@@ -51,7 +51,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import tars  # noqa: E402
+from carryon import history, tars  # noqa: E402
 from carryon import (archive, config, fs, keyring,  # noqa: E402
                      rekey, sync)
 from carryon.model import Config  # noqa: E402
@@ -350,12 +350,15 @@ def test_a_tar_member_that_spells_state_is_still_refused_whole(tmp_path):
     key. There is no honest reading of it, so it refuses rather than
     deferring."""
     home = pulling_home(tmp_path)
-    tar = tars.pack([("master.key", b"deadbeef\n")])
+    first = home / ".carryon" / "aaa-first.md"
+    at = history.Landing(home / ".carryon", home, home / ".carryon" / "backups" / "t")
 
     with pytest.raises(SystemExit) as exc:
-        sync._extract_tree(tar, home / ".carryon", home, [])
+        history.land({"aaa-first.md": b"written first\n", "master.key": b"deadbeef\n"},
+                     {}, at)
 
     assert "carryon" in str(exc.value)
+    assert not first.exists(), "a member was written before the tree was refused"
 
 
 def test_a_symlink_loop_reads_the_same_on_both_runners(tmp_path, capsys):

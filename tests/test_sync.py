@@ -416,48 +416,6 @@ def test_partial_category_push_keeps_the_stored_manifest_whole(
         '{"model": "sonnet"}'
 
 
-def test_rekey_stats_are_reported_on_push_and_pull(tmp_path, capsys):
-    """The shared constants say near-misses, non-UTF-8 members and bare '~'
-    tokens are counted AND reported - the counts must reach the reports."""
-    home_a = build_home_a(tmp_path)
-    cwd = str(home_a / PROJ_REL)
-    project = home_a / ".claude" / "projects" / rekey.encode_project_dir(cwd)
-    # a case-variant of the home path: a near-miss, never rewritten
-    (project / (UUID_A + ".jsonl")).write_text(
-        main_a(cwd) + jline({"type": "note", "text": f"see {cwd.upper()}"}))
-    # a home occurrence with nothing after it: becomes a bare '~' at push
-    (project / "memory" / "MEMORY.md").write_text(
-        f"Notes live in {cwd}/notes.\nHome is {home_a}.\n")
-    dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    capsys.readouterr()
-
-    assert sync.push(ns(apply=True), home_a) == 0
-    assert "Re-keying" not in capsys.readouterr().out, "--verbose detail"
-    (project / (UUID_A + ".jsonl")).write_text(
-        main_a(cwd) + jline({"type": "note", "text": f"see {cwd.upper()}"})
-        + jline({"type": "note", "text": "again"}))
-    (project / "memory" / "MEMORY.md").write_text(
-        f"Notes live in {cwd}/notes.\nHome is {home_a}.\nMore.\n")
-    assert sync.push(ns(apply=True, verbose=True), home_a) == 0
-    out = capsys.readouterr().out
-    assert ("Re-keying: 1 path matched this home folder only when ignoring "
-            "case, left as written") in out
-    assert "Re-keying: 1 file not UTF-8, carried unchanged" in out, \
-        "blob.bin is carried unchanged and reported"
-    assert "Re-keying: 1 bare '~' with nothing after it, left as written" \
-        in out
-
-    home_b = tmp_path / "home_b_stats"
-    home_b.mkdir()
-    link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    capsys.readouterr()
-    assert sync.pull(ns(apply=True, verbose=True), home_b) == 0
-    out = capsys.readouterr().out
-    assert "not UTF-8" in out
-    assert "bare '~'" in out
-
-
 def test_a_keyless_setup_push_refuses_and_names_both_cures(tmp_path, capsys):
     """The one capability ADR-0014 takes away, asserted where it used to be
     asserted as a feature.
@@ -637,7 +595,7 @@ def test_pull_unions_restores_new_and_never_deletes_local(
 
     assert ("History: 2 Sessions pulled (0 unchanged, 1 ahead here), "
             "1 project memory pulled (0 unchanged)") in out
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
     assert UUID_C in out
 
 
@@ -705,7 +663,7 @@ def test_pull_reports_rather_than_dies_when_chats_are_excluded(
                / rekey.encode_project_dir(str(home_b / PROJ_REL)))
     assert not (project / (UUID_F + ".jsonl")).exists()
     # the codex Session still went through the union: divergent, kept aside
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
     assert (home_b / ".carryon" / "conflicts" / UUID_C).is_dir()
 
 
@@ -726,7 +684,7 @@ def test_pull_dry_run_writes_nothing(tmp_path, pushed, capsys):
     assert tree_state(home_b) == home_before
     assert {k: dest.read(k) for k in dest.list("")} == dest_before
     assert "History: 2 Sessions to pull" in out
-    assert "  diverged: 1 Session - " in out
+    assert "  diverged: 1 file inside Sessions - " in out
     assert "  skipped: ~/.claude/CLAUDE.md - " in out, \
         "the dry run still shows the full plan"
 

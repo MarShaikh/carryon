@@ -41,7 +41,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import tars  # noqa: E402
-from carryon import (archive, cli, config, crypto, history,  # noqa: E402
+from carryon import (archive, cli, config, crypto, discovery,  # noqa: E402
                      keyring, layout, rekey, sync)
 from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
@@ -751,15 +751,15 @@ def test_the_codex_uuid_is_taken_from_the_rollout_name(tmp_path):
     not carry one falls back to the stem. Both spellings have to be usable as
     an Archive key, since that is what the Session hangs from."""
     home = build_codex_home(tmp_path)
-    found = history.discover(home, [ADAPTERS["codex"]])
+    found = discovery.discover(home, [ADAPTERS["codex"]])
 
-    uuids = sorted(s.uuid for s in found.sessions)
+    uuids = sorted(s.key for s in found.of("sessions"))
     assert uuids == sorted((CODEX_UUID, CODEX_UUID2)), uuids
-    for session in found.sessions:
+    for session in found.of("sessions"):
         assert session.project_dir == ".codex/sessions"
-        assert session.main_path in (CODEX_REL, CODEX_REL2)
-        assert session.files == (session.main_path,)
-        assert archive.key_refusal("sessions", session.uuid) is None
+        assert session.main in (CODEX_REL, CODEX_REL2)
+        assert session.files == (session.main,)
+        assert archive.key_refusal("sessions", session.key) is None
     assert found.missing_cwd == (), found.missing_cwd
 
 
@@ -770,11 +770,11 @@ def test_a_rollout_whose_cwd_cannot_be_read_is_still_discovered(tmp_path):
     path = home / ".codex" / "sessions" / CODEX_REL
     path.chmod(0o000)
     try:
-        found = history.discover(home, [ADAPTERS["codex"]])
+        found = discovery.discover(home, [ADAPTERS["codex"]])
     finally:
         path.chmod(0o644)
 
-    assert len(found.sessions) == 2
+    assert len(found.of("sessions")) == 2
     unreadable = [rel for rel, _why in found.unreadable]
     assert any(CODEX_REL in rel for rel in unreadable), found.unreadable
     assert any(CODEX_REL in rel for rel in found.missing_cwd)

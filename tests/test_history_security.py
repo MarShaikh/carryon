@@ -90,8 +90,28 @@ def project_root(home) -> pathlib.Path:
             / rekey.encode_project_dir(str(home / PROJ_REL)))
 
 
-def meta(agent="claude-code") -> dict:
-    return {"agent": agent, "cwd": "~/" + PROJ_REL}
+def at(root, home) -> history.Landing:
+    return history.Landing(root, home, fs.state_dir(home) / "backups" / "t")
+
+
+def restore(members: dict, home) -> history.Landed:
+    """A Session laid down where its recorded cwd puts it on this machine."""
+    from carryon.adapters import ADAPTERS
+    chats = history.chats("claude-code", ADAPTERS)
+    root = history.restore_root(chats, "~/" + PROJ_REL, home)
+    return history.land(members, {}, at(root, home))
+
+
+def land(members: dict, root, home) -> history.Landed:
+    return history.land(members, {}, at(root, home))
+
+
+def aside(members: dict, into, home) -> history.Landed:
+    return history.file_aside(members, sorted(members), into, at(into, home))
+
+
+def names(owned) -> list:
+    return [pathlib.Path(rel).name for rel, _ in owned]
 
 
 # --- a Session's own members -------------------------------------------------
@@ -109,14 +129,13 @@ def test_a_restored_session_does_not_write_through_a_symlinked_member(
     root.mkdir(parents=True)
     (root / (UUID_A + ".jsonl")).symlink_to(stolen)
 
-    _, report = history.unpack_session(
-        tar_of({UUID_A + ".jsonl": jline({"type": "meta", "n": 1}).encode()}),
-        meta(), home)
+    landed = restore({UUID_A + ".jsonl": jline({"type": "meta", "n": 1}).encode()},
+                     home)
 
     assert stolen.read_text() == ELSEWHERE, \
         "a restored Session wrote through a link into a repo carryon does " \
         "not own (ADR-0007)"
-    assert report.deferred, "the deferral has to be reported, not silent"
+    assert landed.owned, "the deferral has to be reported, not silent"
 
 
 def test_a_restored_session_does_not_write_through_a_symlinked_ancestor(
@@ -131,13 +150,11 @@ def test_a_restored_session_does_not_write_through_a_symlinked_ancestor(
     root.mkdir(parents=True)
     (root / UUID_A).symlink_to(claimed)
 
-    _, report = history.unpack_session(
-        tar_of({UUID_A + "/subagents/journal.jsonl": b'{"step":1}\n'}),
-        meta(), home)
+    landed = restore({UUID_A + "/subagents/journal.jsonl": b'{"step":1}\n'}, home)
 
     assert list(claimed.iterdir()) == [], \
         "a restored Session wrote below a linked directory it does not own"
-    assert report.deferred
+    assert landed.owned
 
 
 def test_a_restored_session_names_the_link_it_deferred_to(tmp_path):
@@ -150,14 +167,12 @@ def test_a_restored_session_names_the_link_it_deferred_to(tmp_path):
     root.mkdir(parents=True)
     (root / (UUID_A + ".jsonl")).symlink_to(stolen)
 
-    _, report = history.unpack_session(
-        tar_of({UUID_A + ".jsonl": b"{}\n",
-                "kept.jsonl": b'{"ok":1}\n'}), meta(), home)
+    landed = restore({UUID_A + ".jsonl": b"{}\n", "kept.jsonl": b'{"ok":1}\n'}, home)
 
-    assert [t.name for t, _ in report.deferred] == [UUID_A + ".jsonl"]
-    assert pathlib.Path(report.deferred[0][1]).name == "notes.jsonl", \
+    assert names(landed.owned) == [UUID_A + ".jsonl"]
+    assert pathlib.Path(landed.owned[0][1]).name == "notes.jsonl", \
         "the report names whatever holds the path"
-    assert report.members == 1, "the member beside it still landed"
+    assert len(landed.written) == 1, "the member beside it still landed"
     assert (root / "kept.jsonl").read_bytes() == b'{"ok":1}\n'
 
 
@@ -167,13 +182,11 @@ def test_an_ordinary_restore_still_writes_every_member(tmp_path):
     home = build_home(tmp_path)
     root = project_root(home)
 
-    _, report = history.unpack_session(
-        tar_of({UUID_A + ".jsonl": jline({"cwd": "~/" + PROJ_REL}).encode(),
-                UUID_A + "/subagents/journal.jsonl": b'{"step":1}\n'}),
-        meta(), home)
+    landed = restore({UUID_A + ".jsonl": jline({"cwd": "~/" + PROJ_REL}).encode(),
+                      UUID_A + "/subagents/journal.jsonl": b'{"step":1}\n'}, home)
 
-    assert report.deferred == ()
-    assert report.members == 2
+    assert landed.owned == []
+    assert len(landed.written) == 2
     assert (root / (UUID_A + ".jsonl")).is_file()
     assert (root / UUID_A / "subagents" / "journal.jsonl").read_bytes() \
         == b'{"step":1}\n'
@@ -194,13 +207,11 @@ def test_a_conflicts_copy_does_not_write_through_a_symlink(tmp_path):
     conflicts.mkdir(parents=True)
     (conflicts / "main.jsonl").symlink_to(stolen)
 
-    written, _, _, _, _ = sync._extract_tree(
-        tar_of({"main.jsonl": b'{"incoming":1}\n'}), conflicts, home, [],
-        into_state=True)
+    landed = aside({"main.jsonl": b'{"incoming":1}\n'}, conflicts, home)
 
     assert not stolen.exists(), \
         "the conflicts leg created a file in a repo carryon does not own"
-    assert written == 0
+    assert landed.written == []
 
 
 def test_a_conflicts_copy_still_lands_when_nothing_holds_the_path(tmp_path):
@@ -209,11 +220,9 @@ def test_a_conflicts_copy_still_lands_when_nothing_holds_the_path(tmp_path):
     home = build_home(tmp_path)
     conflicts = fs.state_dir(home) / "conflicts" / UUID_A
 
-    written, _, _, _, _ = sync._extract_tree(
-        tar_of({"main.jsonl": b'{"incoming":1}\n'}), conflicts, home, [],
-        into_state=True)
+    landed = aside({"main.jsonl": b'{"incoming":1}\n'}, conflicts, home)
 
-    assert written == 1
+    assert len(landed.written) == 1
     assert (conflicts / "main.jsonl").read_bytes() == b'{"incoming":1}\n'
 
 
@@ -232,12 +241,11 @@ def test_restored_residue_does_not_write_through_a_dangling_link(tmp_path):
     (root / "memory").mkdir(parents=True)
     (root / "memory" / "MEMORY.md").symlink_to(stolen)
 
-    written, _, _, _, _ = sync._extract_tree(
-        tar_of({"memory/MEMORY.md": b"incoming notes\n"}), root, home, [])
+    landed = land({"memory/MEMORY.md": b"incoming notes\n"}, root, home)
 
     assert not stolen.exists(), \
         "the residue leg created a file in a repo carryon does not own"
-    assert written == 0
+    assert landed.written == []
 
 
 def test_restored_residue_does_not_write_through_a_linked_directory(tmp_path):
@@ -249,14 +257,13 @@ def test_restored_residue_does_not_write_through_a_linked_directory(tmp_path):
     root.mkdir(parents=True)
     (root / "memory").symlink_to(claimed)
 
-    sync._extract_tree(tar_of({"memory/MEMORY.md": b"incoming notes\n"}),
-                       root, home, [])
+    land({"memory/MEMORY.md": b"incoming notes\n"}, root, home)
 
     assert list(claimed.iterdir()) == [], \
         "the residue leg wrote below a linked directory it does not own"
 
 
-def test_extract_tree_names_every_link_it_deferred_to(tmp_path):
+def test_landing_names_every_link_it_deferred_to(tmp_path):
     """The report line again, on the leg where a skipped file otherwise reads
     as one of the "kept (this machine's copy is ahead)" the summary already
     prints - which would be the wrong sentence about a path somebody else
@@ -267,15 +274,12 @@ def test_extract_tree_names_every_link_it_deferred_to(tmp_path):
     root = project_root(home)
     root.mkdir(parents=True)
     (root / "memory").symlink_to(claimed)
-    deferred = []
+    landed = land({"memory/MEMORY.md": b"incoming\n", "AGENTS.md": b"kept\n"},
+                  root, home)
 
-    written, _, _, _, _ = sync._extract_tree(
-        tar_of({"memory/MEMORY.md": b"incoming\n", "AGENTS.md": b"kept\n"}),
-        root, home, [], deferred=deferred)
-
-    assert [t.name for t, _ in deferred] == ["MEMORY.md"]
-    assert pathlib.Path(deferred[0][1]).name == "memory"
-    assert written == 1, "the member beside it still landed"
+    assert names(landed.owned) == ["MEMORY.md"]
+    assert pathlib.Path(landed.owned[0][1]).name == "memory"
+    assert len(landed.written) == 1, "the member beside it still landed"
     assert (root / "AGENTS.md").read_bytes() == b"kept\n"
 
 
@@ -284,10 +288,9 @@ def test_restored_residue_still_lands_in_an_ordinary_directory(tmp_path):
     home = build_home(tmp_path)
     root = project_root(home)
 
-    written, kept, _, _, _ = sync._extract_tree(
-        tar_of({"memory/MEMORY.md": b"incoming notes\n"}), root, home, [])
+    landed = land({"memory/MEMORY.md": b"incoming notes\n"}, root, home)
 
-    assert (written, kept) == (1, 0)
+    assert (len(landed.written), landed.kept) == (1, [])
     assert (root / "memory" / "MEMORY.md").read_bytes() == b"incoming notes\n"
 
 
@@ -316,13 +319,13 @@ def test_a_link_into_carryons_own_state_is_deferred_and_the_key_survives(
     root.parent.mkdir(parents=True, exist_ok=True)
     root.symlink_to(fs.state_dir(home))
 
-    _, report = history.unpack_session(
-        tar_of({"master.key": b"deadbeef\n"}), meta(), home)
+    landed = restore({"master.key": b"deadbeef\n"}, home)
 
     assert key.read_text().startswith("00112233"), \
         "a restored Session overwrote the master key"
-    assert report.members == 0
-    assert [str(t) for t, _ in report.deferred] == [str(root / "master.key")]
+    assert landed.written == []
+    assert [rel for rel, _ in landed.owned] == [
+        history.rel_to_home(root / "master.key", home)]
 
 
 def test_a_member_whose_name_spells_state_is_refused_whole(tmp_path):
@@ -336,8 +339,7 @@ def test_a_member_whose_name_spells_state_is_refused_whole(tmp_path):
     key.write_text("00112233" * 8 + "\n")
 
     with pytest.raises(SystemExit) as exc:
-        sync._extract_tree(tar_of({"master.key": b"deadbeef\n"}),
-                           fs.state_dir(home), home, [])
+        land({"master.key": b"deadbeef\n"}, fs.state_dir(home), home)
 
     assert key.read_text().startswith("00112233")
     assert "carryon" in str(exc.value)
@@ -477,9 +479,8 @@ def test_the_history_leg_asks_the_same_question_as_the_setup_leg(tmp_path):
     owner = fs.held_by(target, home)
 
     assert owner is not None
-    _, report = history.unpack_session(
-        tar_of({UUID_A + "/subagents/journal.jsonl": b"{}\n"}), meta(), home)
-    assert [str(o) for _, o in report.deferred] == [str(owner)]
+    landed = restore({UUID_A + "/subagents/journal.jsonl": b"{}\n"}, home)
+    assert [str(o) for _, o in landed.owned] == [str(owner)]
 
 
 # --- a directory this machine will not answer about --------------------------

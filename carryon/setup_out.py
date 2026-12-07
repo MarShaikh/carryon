@@ -66,11 +66,7 @@ def _canon_home(value, home):
     """
     if value is None:
         return None
-    for form in _home_forms(home):
-        if value == form:
-            return rekey.HOME_TOKEN
-        value = value.replace(form, rekey.HOME_TOKEN)
-    return value
+    return rekey.canon_path(value, home)
 
 
 def _home_near_misses(text: str, home) -> int:

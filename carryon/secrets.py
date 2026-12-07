@@ -63,7 +63,7 @@ NOT_A_SECRET = re.compile(
 ELIDED = re.compile(rb"\.\.\.|<[a-zA-Z_-]+>|\bxxxx+|\*\*\*\*")
 
 
-def scan(data: bytes) -> list:
+def scan(data: bytes) -> list[str]:
     """Return names of the secret rules that matched, ignoring indirections."""
     hits = []
     for name, rx in SECRET_RULES:

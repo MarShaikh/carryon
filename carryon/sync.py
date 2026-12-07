@@ -45,7 +45,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import contextlib
-import hashlib
 import json
 import pathlib
 import shutil
@@ -53,9 +52,10 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from . import (archive, bases, state, capture, choosing, config, crypto, fs,
-               destinations, history, keyring, lock, prompting,
-               rekey, setup_mark)
+from . import (archive, capture, choosing, config, crypto, destinations,
+               discovery, fs, history_legs, keyring, lock, prompting, rekey,
+               setup_mark, state)
+from .history import rel_to_home as _rel_to_home
 from .adapters import ADAPTERS
 from .model import (CATEGORIES, HISTORY, SETUP_CATEGORIES, Config, apply_excludes,
                     machine_name_refusal)
@@ -80,14 +80,6 @@ from .authentication import (_index_setup_entry,  # noqa: F401
 from .pairing import (LOCATOR_CHARS, PAIR_ALPHABET,  # noqa: F401
                       PAIRING_TTL_SECONDS, SECRET_CHARS, new_pairing_code,
                       parse_pairing_code, _pairing_payload)
-from .session import (Notes, _canonical_members,  # noqa: F401
-                      _choose_local_copy,
-                      _extract_tree, _kept_local_members, _land_session,
-                      _main_mismatch, _members_hash, _no_history_here,
-                      _push_skip_reason, _rel_to_home, _report_deferred,
-                      _report_other_copies, _report_refused,
-                      _residue_mismatch, _residue_skip_reason, _restore_root,
-                      _stored_members)
 from .setup_in import (_declared_paths, _restore_setup_item,  # noqa: F401
                        _setup_target, _setup_writes)
 from .setup_out import (_canon_home, _home_forms,  # noqa: F401
@@ -203,17 +195,6 @@ def _require_master(home, for_push: bool = False) -> bytes:
     return master
 
 
-def _print_rekey_notes(near: int, bare: int, non_utf8: int) -> None:
-    """The Re-keying counts the design says are reported, never acted on."""
-    if near:
-        print(f"Re-keying: {_n(near, 'path')} matched this home folder only "
-              "when ignoring case, left as written")
-    if non_utf8:
-        print(f"Re-keying: {_n(non_utf8, 'file')} not UTF-8, carried "
-              "unchanged")
-    if bare:
-        print(f"Re-keying: {bare} bare '~' with nothing after it, left as "
-              "written")
 
 
 # --- init --------------------------------------------------------------------
@@ -722,21 +703,6 @@ def _push(args, home, held) -> int:
     # rather than merely hiding them.
     index = archive.load_index(dest, master)
     index_refused = index.refused
-    # A record load_index set aside is still a record: the Archive holds a
-    # Session, and the entry describing it is the thing this machine could not
-    # read. Taking that for 'no entry' would put the Session down the branch
-    # that writes without comparing - ADR-0002's rule is asked only where an
-    # entry exists - so a machine one turn behind would overwrite the Archive's
-    # longer copy with its own, which is the exact loss _push_skip_reason
-    # exists to prevent. Named per catalogue rather than as one set, because a
-    # cwd and a UUID are different namespaces.
-    unreadable_records = {
-        name: {refusal.key for refusal in index_refused
-               if refusal.catalogue == name}
-        for name in ("sessions", "projects")}
-    # Read before the mark below is written, because that write replaces a
-    # state.json that would not read, and with it the warning that the
-    # Bases in it were lost.
     st = held.enter_context(state.held(home, cfg.destination, keep=apply))
     known_bases = st.bases if do_history else {}
     if apply:
@@ -834,153 +800,14 @@ def _push(args, home, held) -> int:
             shutil.rmtree(staging, ignore_errors=True)
 
     # History half: incremental per Session against the Index (ADR-0003).
-    sessions_pushed = sessions_unchanged = sessions_skipped = 0
-    residues_pushed = residues_unchanged = residues_skipped = 0
-    agreed_bases = {}   # {cwd: {member: canonical bytes}} the Archive now holds
-    credential_files = []
-    missing_cwd = ()
-    withheld_history = ()
-    unreadable_history = ()
-    unnamable_history = ()
-    rk_near = rk_bare = rk_non_utf8 = 0
-    index_changed = False
-    # (label, why) for each Session and project left alone, named together
-    # in the report rather than as they are met.
-    session_skips, residue_skips = [], []
-
+    pushed = found = None
     if do_history:
-        adapters_list = [a for key, a in effective.items()
-                         if not want_agents or key in want_agents]
-        found = history.discover(home, adapters_list)
-        missing_cwd = found.missing_cwd
-        withheld_history = found.withheld
-        unreadable_history = found.unreadable
-        unnamable_history = found.unnamable
-
-        for session in found.sessions:
-            members = _canonical_members(session, home)
-            label = f"{session.uuid} ({session.agent})"
-            if members is None:
-                sessions_skipped += 1
-                session_skips.append((label, VANISHED))
-                continue
-            th = _members_hash(members)
-            if not archive.needs_push(index, session.uuid, th):
-                sessions_unchanged += 1
-                continue
-            if session.uuid in unreadable_records["sessions"]:
-                # Its stored copy has nothing to be compared against.
-                sessions_skipped += 1
-                session_skips.append((label, UNREADABLE_RECORD))
-                continue
-            main_bytes = members.get(session.main_path, b"")
-            entry = index.sessions.get(session.uuid)
-            if isinstance(entry, dict):
-                # The Archive already holds a different version of this
-                # Session, so ADR-0002's rule decides who wins - in the dry
-                # run too, so the plan shows the same skips the apply would.
-                why = _push_skip_reason(dest, master, session, entry, members)
-                if why is not None:
-                    sessions_skipped += 1
-                    session_skips.append((label, why))
-                    continue
-            try:
-                tar_bytes, report = history.pack_session(session, home)
-            except history.MemberUnreadable as exc:
-                sessions_skipped += 1
-                session_skips.append((label, str(exc)))
-                continue
-            credential_files += [f"{session.uuid}: {rel}"
-                                 for rel in report.credential_members]
-            rk_near += report.near_misses
-            rk_bare += report.bare_tokens
-            rk_non_utf8 += report.non_utf8
-            sessions_pushed += 1
-            if not apply:
-                continue
-            meta = {
-                "agent": session.agent,
-                "cwd": _canon_home(session.cwd, home),
-                "machine": machine,
-                "tree_hash": th,
-                "main_path": session.main_path,
-                "main_size": len(main_bytes),
-                "main_sha256": hashlib.sha256(main_bytes).hexdigest(),
-                "pushed_at": now,
-            }
-            archive.put_session(dest, master, session.uuid, tar_bytes, meta)
-            index.sessions[session.uuid] = meta
-            index_changed = True
-
-        for residue in found.residues:
-            if residue.cwd is None:
-                continue  # already in missing_cwd via discovery
-            cwd = _canon_home(residue.cwd, home)
-            members = _canonical_members(residue, home)
-            if members is None:
-                residues_skipped += 1
-                residue_skips.append((printable(cwd), VANISHED))
-                continue
-            th = _members_hash(members)
-            if cwd in unreadable_records["projects"]:
-                # Same rule as the Session loop above, and a residue needs it
-                # at least as much: memory files accumulate, so the copy this
-                # push would write over is the only one that holds what the
-                # other machines wrote.
-                residues_skipped += 1
-                residue_skips.append((printable(cwd), UNREADABLE_RECORD))
-                continue
-            entry = index.projects.get(cwd)
-            if entry is not None and entry.get("tree_hash") == th:
-                residues_unchanged += 1
-                # The same tree on both sides is an agreement about every
-                # file in it, and recording it is how a machine that pushed
-                # before the Base existed gets one before its first edit.
-                agreed_bases[cwd] = members
-                continue
-            if isinstance(entry, dict):
-                # Residue was exempt from the union rule entirely: put_project
-                # replaced the whole stored tar on any tree_hash difference,
-                # with no comparison and no skip line, while pull's residue leg
-                # unions per file and never deletes. So a machine holding a
-                # byte-prefix of the Archive's memory file - the textbook
-                # BEHIND case, the one the Session beside it was protected
-                # from - truncated it in the Archive and deleted files it never
-                # had. ADR-0002 calls a History an accumulation; a residue is
-                # part of one.
-                why = _residue_skip_reason(dest, master, cwd, entry, members,
-                                           known_bases.get(cwd))
-                if why is not None:
-                    residues_skipped += 1
-                    residue_skips.append((printable(cwd), why))
-                    continue
-            try:
-                tar_bytes, report = history.pack_session(residue, home)
-            except history.MemberUnreadable as exc:
-                residues_skipped += 1
-                residue_skips.append((printable(cwd), str(exc)))
-                continue
-            credential_files += [f"{printable(cwd)}: {rel}"
-                                 for rel in report.credential_members]
-            rk_near += report.near_misses
-            rk_bare += report.bare_tokens
-            rk_non_utf8 += report.non_utf8
-            residues_pushed += 1
-            if not apply:
-                continue
-            # Hashed over what was PACKED, not over the read above: a live
-            # agent writing between the two reads would otherwise leave an
-            # Index whose tree_hash describes bytes the object does not hold,
-            # and the binding check would then refuse that project on both
-            # legs for good.
-            packed = _stored_members(tar_bytes)
-            meta = {"agent": residue.agent, "machine": machine,
-                    "tree_hash": _members_hash(packed), "pushed_at": now}
-            archive.put_project(dest, master, cwd, tar_bytes, meta)
-            index.projects[cwd] = meta
-            index_changed = True
-            agreed_bases[cwd] = packed
-
+        found = discovery.discover(home, [a for key, a in effective.items()
+                                          if not want_agents or key in want_agents])
+        pushed = history_legs.push(
+            history_legs.Leg(dest, master, index, home, apply), found, known_bases,
+            machine, now)
+    index_changed = bool(pushed and pushed.changed)
     if apply and setup_pushed:
         # The seal already says a key holder wrote this Setup (ADR-0014).
         # What the Index has to carry is the question no seal answers: WHICH
@@ -1002,8 +829,7 @@ def _push(args, home, held) -> int:
         # After the Index is sealed, so a Base never records an agreement
         # with a stored tree the Index does not name. A push replaces the
         # stored tree whole, so it replaces the project's Bases whole too.
-        st.bases.update({cwd: _member_bases(members)
-                         for cwd, members in agreed_bases.items()})
+        st.bases.update(pushed.agreed if pushed else {})
 
     # The report, in one place, so the two halves stay side by side. A
     # summary of what a user acts on, with the detail behind --verbose
@@ -1023,48 +849,10 @@ def _push(args, home, held) -> int:
     elif setup_capture is not None:
         _print_setup_summary(verb, setup_capture, manifest, setup_undecodable,
                              setup_withheld, setup_near, verbose)
-    if do_history:
-        def part(count, noun, plural, unchanged, skipped):
-            extra = f"{unchanged} unchanged" + (f", {skipped} skipped"
-                                                if skipped else "")
-            return f"{_n(count, noun, plural)} {verb} ({extra})"
-        print("History: "
-              + part(sessions_pushed, "Session", None, sessions_unchanged,
-                     sessions_skipped) + ", "
-              + part(residues_pushed, "project memory", "project memories",
-                     residues_unchanged, residues_skipped))
-        if credential_files:
-            # Counted, not named: a Transcript is not something a user edits.
-            print(f"  possible secrets in "
-                  f"{_n(len(credential_files), 'History file')}, carried "
-                  "encrypted" + (":" if verbose else " (--verbose names them)"))
-            if verbose:
-                for label in credential_files:
-                    print(f"    {label}")
-        for skips, noun, plural in ((session_skips, "Session", None),
-                                    (residue_skips, "project memory",
-                                     "project memories")):
-            if skips:
-                print(f"Skipped {_n(len(skips), noun, plural)} rather than "
-                      "overwrite the Archive's copy:")
-                for label, why in skips:
-                    print(f"  {label}: {printable(why)}")
-        if withheld_history:
-            print(f"{_n(len(withheld_history), 'History path')} not carried - "
-                  "they lead to carryon's own key or config:")
-            for rel in withheld_history:
-                print(f"  ~/{printable(rel)}")
-        if unreadable_history:
-            print(f"{_n(len(unreadable_history), 'History path')} couldn't be "
-                  "read, so nothing under them was carried:")
-            for rel, why in unreadable_history:
-                print(f"  ~/{printable(rel)}: {printable(why)}")
-        if unnamable_history:
-            # The Archive is what cannot hold these, not this machine.
-            print(f"{_n(len(unnamable_history), 'History path')} can't be "
-                  "stored in an Archive, so they stay on this machine:")
-            for rel, why in unnamable_history:
-                print(f"  ~/{printable(rel)}: {printable(why)}")
+    if pushed is not None and found is not None:
+        for line in (history_legs.push_lines(pushed, verb, verbose=verbose)
+                     + history_legs.found_lines(found, verbose=verbose)):
+            print(line)
     if index_refused:
         # A push seals the catalogue again, so these are the entries it
         # carried through untouched rather than deleted (archive.save_index).
@@ -1074,13 +862,6 @@ def _push(args, home, held) -> int:
         for refusal in index_refused:
             print(f"  {printable(str(refusal.key))}: "
                   f"{printable(refusal.why)}")
-    if do_history and missing_cwd:
-        print(_no_cwd_line(len(missing_cwd), verbose))
-        if verbose:
-            for rel in missing_cwd:
-                print(f"  ~/{printable(rel)}")
-    if do_history and verbose:
-        _print_rekey_notes(rk_near, rk_bare, rk_non_utf8)
     if not apply:
         print("\nDry run - add --apply to push")
     return setup_code
@@ -1097,17 +878,6 @@ def _print_named(header: str, items: list, noun: str, plural: str = None,
         print(header.format(n=_n(len(items), noun, plural)))
         for item in items:
             print(indent + item)
-
-
-def _no_cwd_line(count: int, verbose: bool) -> str:
-    """Transcripts, and project folders holding only memory, with nothing to
-    say where the project lives, so a pull elsewhere has nowhere to put
-    them."""
-    has, it = ("has", "it") if count == 1 else ("have", "they")
-    return (f"{_n(count, 'History path')} {has} no recorded working "
-            f"directory, so {it} can't be restored on another machine"
-            + (":" if verbose else
-               f" (--verbose lists {'it' if count == 1 else 'them'})"))
 
 
 def _print_setup_summary(verb, cap, manifest, undecodable, withheld, near,
@@ -1173,11 +943,6 @@ def _parse_maps(pairs) -> list:
     if why is not None:
         raise SystemExit(why)
     return maps
-
-
-def _member_bases(members: dict) -> dict:
-    """{member: Base} for a tree of canonical bytes."""
-    return {rel: bases.digest(data) for rel, data in members.items()}
 
 
 def _backup_root(home) -> pathlib.Path:
@@ -1258,8 +1023,11 @@ def _pull(args, home, held) -> int:
     force = bool(getattr(args, "force", False))
     # Per-item lines go through `say`, which prints only under --verbose;
     # what a user acts on is collected and named in the summary (ADR-0016).
-    notes = Notes(bool(getattr(args, "verbose", False)))
-    say = notes.say
+    verbose = bool(getattr(args, "verbose", False))
+
+    def say(line: str) -> None:
+        if verbose:
+            print(line)
     maps = _parse_maps(getattr(args, "map", []))
     # The same three lines push derives, because `--category` means the same
     # thing on both legs (R6): `history` gates the Session AND residue legs -
@@ -1291,399 +1059,28 @@ def _pull(args, home, held) -> int:
         st.see(index.revision)
 
     effective = _effective_adapters(cfg, home)
-    # A pull not asked for the History reads none of it, here or from the
-    # Destination: the walk exists to feed the union rule, and the loops the
-    # rule runs in are gated on the same flag below.
-    local = (history.discover(home, list(effective.values()))
-             if do_history else None)
-    # Every copy per UUID, not one: a machine can hold the same Session in two
-    # project dirs, and which of them the incoming tree lands on is a question
-    # about the recorded cwd rather than about discovery order.
-    local_by_uuid = {}
-    if local is not None:
-        for session in local.sessions:
-            local_by_uuid.setdefault(session.uuid, []).append(session)
-
-    restored = replaced = updated = unchanged = conflicts = 0
-    # Sessions this machine holds more of than the Archive: not pulled and
-    # not unchanged, and the next push carries them.
-    ahead_here = 0
-    diverged_sessions = []  # (uuid, agent), named in the summary
-    # Members of a Session where neither copy of a Transcript extends the
-    # other. The local one stays and the Archive's goes under
-    # ~/.carryon/conflicts/<uuid>/ - the same answer ADR-0002 gives for a
-    # wholly divergent Session, one file down.
-    member_conflicts = 0
-    # Local members of Sessions the incoming tree landed on that it did not
-    # hold: kept, since a pull never deletes, and counted for --verbose.
-    session_kept = 0
-    # Restored files some other tool already owns (ADR-0007), and ones this
-    # machine's syscalls would not take, are collected on `notes` and named
-    # in the summary: the cures differ, so they are two lists.
-    rk_near = rk_bare = rk_non_utf8 = 0
-    unrestorable = []
-    # Sealed objects the Archive holds and this machine could not open. They
-    # are reported like any other skip and then decide the exit status at the
-    # very end - see the SystemExit that closes this function.
-    unopenable = []
-    # Index entries archive.load_index set aside, on the same terms: this
-    # pull restored nothing for them, which is the same shortfall an
-    # unopenable object is, so they are named in the report and counted
-    # towards the exit status rather than left for the user to notice by a
-    # Session that never arrived. Counted only when the leg they starve
-    # actually ran: a `--category knowledge` pull was told to ignore the
-    # session and project catalogues, and an exit status over entries it
-    # was told to ignore is a status a script learns to ignore - and, under
-    # sync, one that used to stop the push half over a leg nobody asked for.
-    _history_catalogues = ("sessions", "projects")
+    # Index entries archive.load_index set aside are named, and flag the exit
+    # status, only when the leg they starve ran: a `--category knowledge`
+    # pull was told to ignore the History catalogues.
     unreadable_entries = [
-        (refusal.key, refusal.why)
-        for refusal in index.refused
-        if (do_history if refusal.catalogue in _history_catalogues
+        (refusal.key, refusal.why) for refusal in index.refused
+        if (do_history if refusal.catalogue in ("sessions", "projects")
             else bool(setup_categories))]
-    unrestorable += unreadable_entries
-
-    def account(landed) -> None:
-        """Add one landed Session tree to the run's totals. A closure rather
-        than seven more lines at each of the two places that lay a tree
-        down - and the two of them differing in what they counted is how a
-        branch came to report `0 replaced` about a tree it had written."""
-        nonlocal session_kept, member_conflicts, rk_near, rk_bare, \
-            rk_non_utf8
-        session_kept += landed.kept
-        member_conflicts += landed.conflicted
-        rk_near += landed.near
-        rk_bare += landed.bare
-        rk_non_utf8 += landed.non_utf8
-
-    for uuid in sorted(index.sessions if do_history else ()):
-        meta = index.sessions[uuid]
-        agent = meta.get("agent", "")
-        if agent not in effective:
-            unrestorable.append((uuid, f"no adapter for agent {agent!r}"))
-            continue
-        if _no_history_here(agent, effective):
-            unrestorable.append(
-                (uuid, f"agent {agent!r} carries no History on this machine "
-                       "(excluded in config?) - the Session stays in the "
-                       "Archive"))
-            continue
-        landing = (_restore_root(agent, meta["cwd"], effective, home, maps)
-                   if meta.get("cwd") else None)
-        local_session, other_copies = _choose_local_copy(
-            local_by_uuid.get(uuid, ()), landing, home)
-        if local_session is None:
-            if not meta.get("cwd"):
-                unrestorable.append(
-                    (uuid, "pushed without a cwd - no local project dir "
-                           "can be derived"))
-                continue
-            tar_bytes = None
-            if apply:
-                try:
-                    # .get, not a subscript: the Index is sealed, so a key
-                    # holder wrote it - and a carryon that wrote a shape this
-                    # one does not know is exactly the case archive.parse_index
-                    # is written for. _get_object refuses a field that is not
-                    # a key by name; a KeyError here was a traceback out of a
-                    # pull that had already written to $HOME.
-                    #
-                    # Read into members here rather than inside
-                    # _land_session, which is the loop that writes: the
-                    # fetch's own `except` is where a Session the Archive
-                    # cannot serve becomes a skip line rather than a
-                    # tarfile.ReadError over a half-restored tree.
-                    tar_bytes = archive.get_session(dest, master, uuid,
-                                                    meta.get("object"))
-                    stored = _stored_members(tar_bytes, meta.get("object"))
-                except archive.ObjectRefused as exc:
-                    unrestorable.append((uuid, str(exc)))
-                    unopenable.append((uuid, str(exc)))
-                    continue
-                why = _main_mismatch(stored, meta)
-                if why is not None:
-                    unrestorable.append((uuid, why))
-                    continue
-            say(f"  new      {printable(uuid)} ({agent})")
-            restored += 1
-            if apply:
-                # New to the Index, which is not the same as new to this
-                # machine: the local tree still gets the union rule, member by
-                # member, inside _land_session.
-                _root, _unrep, landed = _land_session(
-                    tar_bytes, meta, uuid, home, maps, effective, apply,
-                    notes)
-                account(landed)
-            continue
-
-        # Known on both sides. The union rule keys on main Transcript bytes
-        # (ADR-0002), compared in canonical form so the homes cancel out - but
-        # the thing being decided about is the TREE, so the tree hash decides
-        # whether there is anything to do at all. Deciding 'unchanged' from
-        # the main alone is how a Session whose subtree the Archive held and
-        # this machine did not was never fetched, which left the cure every
-        # push skip names ('pull first') unable to help.
-        local_members = _canonical_members(local_session, home)
-        if local_members is None:
-            unrestorable.append(
-                (uuid, "a local file in it was there when the tree was walked "
-                       "and gone by the time it was read"))
-            continue
-        canon = local_members.get(local_session.main_path, b"")
-        if meta.get("tree_hash") == _members_hash(local_members):
-            unchanged += 1
-            continue
-
-        try:
-            tar_bytes = archive.get_session(dest, master, uuid,
-                                            meta.get("object"))
-            stored = _stored_members(tar_bytes, meta.get("object"))
-        except archive.ObjectRefused as exc:
-            unrestorable.append((uuid, str(exc)))
-            unopenable.append((uuid, str(exc)))
-            continue
-        why = _main_mismatch(stored, meta)
-        if why is not None:
-            unrestorable.append((uuid, why))
-            continue
-        incoming_main = stored.get(local_session.main_path)
-        relation = ("divergent" if incoming_main is None
-                    else history.compare_main(canon, incoming_main))
-        if relation in ("same", "incoming-prefix"):
-            # The main says there is nothing to REPLACE, and the tree beneath
-            # it is exactly where two machines diverge while their mains stand
-            # still. So every member gets ADR-0002's rule, through the same
-            # function the replacement below goes through.
-            #
-            # This branch used to union with "existing local files always
-            # win", which is the posture ADR-0002 rejects rather than the rule
-            # it states, and it broke the ADR both ways round. A member this
-            # machine was BEHIND on was never caught up, so push went on
-            # refusing the Session and 'pull first' - the cure every skip line
-            # names, and the one the ADR promises works - cured nothing. And a
-            # member that had DIVERGED was dropped on the floor instead of
-            # being kept under ~/.carryon/conflicts/: carryon promises both
-            # copies survive, kept one, and said nothing about the other. Pull
-            # onto the new machine and wipe the old one, which is what this
-            # tool is for, and that copy is gone.
-            if not meta.get("cwd"):
-                unrestorable.append(
-                    (uuid, "its tree differs from this machine's but it was "
-                           "pushed without a cwd, so no local project dir can "
-                           "be derived"))
-                continue
-            root, unrep, landed = _land_session(tar_bytes, meta, uuid, home,
-                                                maps, effective, apply, notes)
-            account(landed)
-            # `members` is what landed and is zero by construction in a dry
-            # run; `writes` is what the rule decided, which is what a plan has
-            # to say out loud. The Archive holds members this machine does
-            # not, or a copy that extends one it has (ADR-0002).
-            wrote = unrep.members if apply else unrep.writes
-            if wrote:
-                updated += 1
-                say(f"  union    {printable(uuid)} ({agent}) - {wrote} "
-                    f"file(s) {'written' if apply else 'to write'}")
-            elif relation == "incoming-prefix":
-                ahead_here += 1
-            elif not landed.conflicted:
-                # A Session whose only difference is a diverged member is
-                # named under 'diverged', not counted as unchanged.
-                unchanged += 1
-            session_kept += _kept_local_members(local_session, root, unrep,
-                                                agent, home, notes)
-            session_kept += _report_other_copies(other_copies, uuid, home,
-                                                 notes)
-        elif relation == "local-prefix":
-            if not meta.get("cwd"):
-                unrestorable.append(
-                    (uuid, "incoming is ahead but was pushed without a cwd"))
-                continue
-            # "every member it EXTENDS" rather than "the tree": the main
-            # Transcript being a byte-prefix authorises the replacement and
-            # decides nothing below it (ADR-0002 unions a History, and a
-            # Session holds dozens of Transcripts). This line described a
-            # branch that took the whole directory with it, then one that
-            # overwrote every name the tar held.
-            say(f"  replace  {printable(uuid)} ({agent}) - the Archive's copy "
-                "extends this one")
-            replaced += 1
-            # Run in a dry run too, and reporting is the whole reason: what
-            # the user is deciding about is which of their Transcripts
-            # survive, so the plan has to name them. unpack_session writes
-            # nothing when apply is False.
-            root, unrep, landed = _land_session(tar_bytes, meta, uuid, home,
-                                                maps, effective, apply, notes)
-            account(landed)
-            session_kept += _kept_local_members(local_session, root, unrep,
-                                                agent, home, notes)
-            session_kept += _report_other_copies(other_copies, uuid, home,
-                                                 notes)
-        else:
-            # Conflicts land under ~/.carryon, deliberately OUTSIDE the
-            # agent's own tree: a stray <uuid>.jsonl written into a project
-            # dir would be discovered as a phantom Session on the next push
-            # or pull (the claude-projects layout treats every top-level
-            # *.jsonl there as a main Transcript).
-            conflict_dir = home / ".carryon" / "conflicts" / uuid
-            say(f"  conflict {printable(uuid)} ({agent}) - the Archive's copy "
-                f"is under {printable(str(conflict_dir))}")
-            diverged_sessions.append((uuid, agent))
-            conflicts += 1
-            if apply:
-                # into_state waives the ~/.carryon rule for this root and
-                # nothing else: a link one component inside the conflicts
-                # tree - a previous pull's, or planted - is still somebody
-                # else's path, and the copy kept aside is not worth writing
-                # into their repo to keep.
-                #
-                # union, because this directory holds the only copy of a
-                # divergent incoming Transcript on the machine: a later pull
-                # replaces one of them only with a copy that extends it.
-                c_deferred, c_refused = [], []
-                c_written, c_kept, c_near, c_bare, c_non = _extract_tree(
-                    tar_bytes, conflict_dir, home, maps, into_state=True,
-                    deferred=c_deferred, refused=c_refused)
-                rk_near += c_near
-                rk_bare += c_bare
-                rk_non_utf8 += c_non
-                _report_deferred(c_deferred, home, notes)
-                _report_refused(c_refused, home, notes)
-                # What the copy actually holds, since a member may have been
-                # deferred to a link, refused by a syscall, or already
-                # sitting there from an earlier pull.
-                say(f"           {c_written} file(s) written there, "
-                    f"{c_kept} already there")
-
-    # Project residue: ADR-0002's rule per file, the same rule the Session
-    # loop above applies and the same one push already refuses a residue over.
-    # A residue is memory - the notes that accrete beside a project's
-    # Transcripts - so it is part of a History and accumulates like one.
-    residue_conflicts = residue_replaced = 0
-    residues_pulled = residues_unchanged = residues_ahead = 0
-    diverged_memory = []  # home-relative paths, named in the summary
-    # {cwd: {member: Base}}, written once after the loop rather than once per
-    # project: a whole tree found unchanged, members pulled or kept, and the
-    # Archive copies filed as conflicts.
-    unchanged_bases, pulled_bases, filed_bases = {}, {}, {}
-    local_residues = {_canon_home(r.cwd, home): r
-                      for r in (local.residues if local is not None else ())
-                      if r.cwd}
-    for cwd in sorted(index.projects if do_history else ()):
-        meta = index.projects[cwd]
-        agent = meta.get("agent", "")
-        if agent not in effective:
-            unrestorable.append((cwd, f"no adapter for agent {agent!r}"))
-            continue
-        if _no_history_here(agent, effective):
-            unrestorable.append(
-                (cwd, f"agent {agent!r} carries no History on this machine "
-                      "(excluded in config?) - the residue stays in the "
-                      "Archive"))
-            continue
-        local_residue = local_residues.get(cwd)
-        if local_residue is not None:
-            # _canonical_members rather than _canonical_tree_hash: the hash
-            # helper turns an unreadable member into a MemberUnreadable, which
-            # nothing on this leg catches, thrown after the Session half has
-            # already written into $HOME. push answers the same file with a
-            # skip line one function over; the two legs read the same tree and
-            # must answer the same way.
-            local_members = _canonical_members(local_residue, home)
-            if local_members is None:
-                unrestorable.append(
-                    (cwd, "a memory file in this machine's copy could not be "
-                          "read, so there is nothing here to compare the "
-                          "Archive's copy against; nothing was written"))
-                continue
-            if _members_hash(local_members) == meta.get("tree_hash"):
-                residues_unchanged += 1
-                if apply:
-                    # The same tree on both sides is an agreement about every
-                    # file in it - how a machine with no Bases gets them.
-                    unchanged_bases[cwd] = _member_bases(local_members)
-                continue
-        root = _restore_root(agent, cwd, effective, home, maps)
-        # printable, because `cwd` is a key out of the Index's projects
-        # catalogue: archive.parse_index proves it is a string this machine can
-        # spell and asks no more than that, since a cwd is an absolute path
-        # and not a name a report can take verbatim.
-        # Union per file (ADR-0002).
-        say(f"  residue  {printable(cwd)} -> {root}")
-        if not apply:
-            residues_pulled += 1
-        if apply:
-            try:
-                # Read into members before _extract_tree starts writing them
-                # out. This leg has no version check to open the tar first, so
-                # a residue object that is not a tree would otherwise be found
-                # out mid-walk, with part of the memory already laid down.
-                tar_bytes = archive.get_project(dest, master, cwd,
-                                                meta.get("object"))
-                stored = _stored_members(tar_bytes, meta.get("object"))
-            except archive.ObjectRefused as exc:
-                unrestorable.append((cwd, str(exc)))
-                unopenable.append((cwd, str(exc)))
-                continue
-            # Before a byte is written: under the Base, a replayed residue
-            # would win over the current memory it is older than.
-            why = _residue_mismatch(stored, meta)
-            if why is not None:
-                why = f"{why}; nothing was written"
-                unrestorable.append((cwd, why))
-                unopenable.append((cwd, why))
-                continue
-            r_deferred, r_refused, r_conflicted = [], [], []
-            r_replaced = []
-            pulled_bases[cwd], filed_bases[cwd] = {}, {}
-            written, kept, r_near, r_bare, r_non = _extract_tree(
-                tar_bytes, root, home, maps, deferred=r_deferred,
-                refused=r_refused, conflicted=r_conflicted,
-                bases=known_bases.get(cwd, {}), backup_root=backup_root,
-                agreed=pulled_bases[cwd], replaced=r_replaced,
-                filed=filed_bases[cwd])
-            for target in r_replaced:
-                say(f"  replace  ~/{printable(_rel_to_home(target, home))}"
-                    " - another machine's edit")
-            residue_replaced += len(r_replaced)
-            if written:
-                residues_pulled += 1
-            elif kept:
-                residues_ahead += 1
-            elif not r_conflicted:
-                residues_unchanged += 1
-            rk_near += r_near
-            rk_bare += r_bare
-            rk_non_utf8 += r_non
-            _report_deferred(r_deferred, home, notes)
-            _report_refused(r_refused, home, notes)
-            if r_conflicted:
-                # A residue has no Session UUID to file its conflicts under,
-                # so it goes under the name of the directory the files belong
-                # to. Nothing there can collide with a Session's: a project
-                # directory is derived from an absolute cwd (ADR-0006), so it
-                # begins with the separator's '-', and a UUID never does.
-                conflict_dir = bases.project_conflict_dir(home, root)
-                residue_conflicts += len(r_conflicted)
-                for target, _name in r_conflicted:
-                    rel = _rel_to_home(target, home)
-                    diverged_memory.append(rel)
-                    say(f"  conflict ~/{printable(rel)} - the Archive's copy "
-                        f"is under {printable(str(conflict_dir))}")
-                c_deferred, c_refused = [], []
-                _extract_tree(
-                    tar_bytes, conflict_dir, home, maps, into_state=True,
-                    only=frozenset(name for _t, name in r_conflicted),
-                    deferred=c_deferred, refused=c_refused)
-                _report_deferred(c_deferred, home, notes)
-                _report_refused(c_refused, home, notes)
-
-    if apply:
-        st.bases.update(unchanged_bases)
-        for cwd, members in pulled_bases.items():
+    found = pulled = None
+    if do_history:
+        found = discovery.discover(home, list(effective.values()))
+        pulled = history_legs.pull(
+            history_legs.Leg(dest, master, index, home, apply),
+            history_legs.Pulling(found, effective, known_bases, backup_root,
+                                 tuple(maps)))
+        for line in pulled.lines:
+            say(line)
+    if apply and pulled is not None:
+        st.bases.update(pulled.unchanged)
+        for cwd, members in pulled.agreed.items():
             if members:
                 st.bases.setdefault(cwd, {}).update(members)
-        for cwd, members in filed_bases.items():
+        for cwd, members in pulled.filed.items():
             if members:
                 st.filed.setdefault(cwd, {}).update(members)
 
@@ -1905,9 +1302,6 @@ def _pull(args, home, held) -> int:
                                 f"  not restored: ~/{printable(rel)}: "
                                 f"{printable(reason)}")
                             continue
-                        rk_near += stats.near_misses if stats else 0
-                        rk_bare += stats.bare_tokens if stats else 0
-                        rk_non_utf8 += 0 if is_utf8 else 1
                         setup_written += 1
                         backup = backup_root / rel
                         setup_backed_up |= (backup.exists()
@@ -1941,58 +1335,11 @@ def _pull(args, home, held) -> int:
     verb = "pulled" if apply else "to pull"
     for line in setup_lines:
         print(line)
-    if do_history:
-        def part(count, noun, plural, verb, unchanged, ahead):
-            extra = f"{unchanged} unchanged" + (f", {ahead} ahead here"
-                                                if ahead else "")
-            return f"{_n(count, noun, plural)} {verb} ({extra})"
-        # A dry run does not download a project's memory, so it can only
-        # say which ones it will compare.
-        print("History: "
-              + part(restored + replaced + updated, "Session", None, verb,
-                     unchanged, ahead_here) + ", "
-              + part(residues_pulled, "project memory", "project memories",
-                     verb if apply else "to check", residues_unchanged,
-                     residues_ahead))
-        _print_named(
-            "  diverged: {n} - this machine's copy is kept and the Archive's "
-            "is under ~/.carryon/conflicts/:",
-            [f"{printable(uuid)} ({agent})"
-             for uuid, agent in diverged_sessions], "Session")
-        _print_named(
-            "  diverged: {n} inside Sessions - this machine's copy is kept "
-            "and the Archive's is under ~/.carryon/conflicts/:",
-            [f"~/{printable(rel)}" for rel in notes.diverged], "file")
-        _print_named(
-            "  diverged: {n} - merge each from ~/.carryon/conflicts/, then "
-            "run `carryon resolve <path> --apply`:",
-            [f"~/{printable(rel)}" for rel in diverged_memory],
-            "memory file")
-        if residue_replaced:
-            print(f"  {_n(residue_replaced, 'memory file')} replaced by "
-                  "another machine's edit; this machine's copies are backed "
-                  f"up under {printable(str(backup_root))}")
-        _print_named(
-            "  not written: {n} - a link already holds each path (a "
-            "History is never written through one, --force included):",
-            [f"~/{printable(rel)} ({printable(owner)})"
-             for rel, owner in notes.owned], "file")
-        _print_named(
-            "  not written: {n} - something else stands where each lands:",
-            [f"~/{printable(rel)}: {printable(why)}"
-             for rel, why in notes.refused], "file")
-        # The walk the union rule is decided against: a directory it could
-        # not list is a Session this pull may take for new.
-        _print_named(
-            "  {n} couldn't be read, so the Archive's copies under them "
-            "were compared against nothing:",
-            [f"~/{printable(rel)}: {printable(why)}"
-             for rel, why in local.unreadable], "local path")
-        if notes.verbose and session_kept:
-            print(f"  kept: {session_kept} local file(s) in Sessions the "
-                  "Archive's copy landed on")
-    if notes.verbose:
-        _print_rekey_notes(rk_near, rk_bare, rk_non_utf8)
+    if pulled is not None and found is not None:
+        for line in history_legs.pull_lines(pulled, found, verb, backup_root):
+            print(line)
+    unrestorable = (pulled.unrestorable if pulled else []) + unreadable_entries
+    unopenable = pulled.unopenable if pulled else []
     # The label is a catalogue key out of the Index and the why often quotes
     # one: both are strings this machine did not choose.
     unfinished_labels = {label for label, _why in
@@ -2052,7 +1399,7 @@ def _pull(args, home, held) -> int:
     # download - so an apply can return 2 where its dry run said 0. The
     # asymmetry is the dry run's documented shape (it reads catalogues, not
     # objects), not a counter someone forgot.
-    divergence = bool(conflicts or member_conflicts or residue_conflicts)
+    divergence = bool(pulled and any(pulled.diverged.values()))
     flagged = setup_denied or divergence or unfinished
     if not apply:
         print("\nDry run - add --apply to pull")

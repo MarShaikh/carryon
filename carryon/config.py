@@ -149,8 +149,9 @@ def _is_state_content(path: pathlib.Path, identities) -> bool:
     return (st.st_dev, st.st_ino) in identities
 
 
-def carry_refusal(path: pathlib.Path, home, identities=None,
-                  followed=True, leaves_machine=True):
+def carry_refusal(path: pathlib.Path, home: pathlib.Path,
+                  identities: StateIdentities | None = None,
+                  followed: bool = True, leaves_machine: bool = True) -> str | None:
     """Why `path` may not be read into a Snapshot, or None."""
     path = pathlib.Path(path)
     if identities is None:
@@ -175,8 +176,9 @@ def carry_refusal(path: pathlib.Path, home, identities=None,
     return None
 
 
-def read_carryable(path, home, identities=None, followed=True,
-                   leaves_machine=True):
+def read_carryable(path: pathlib.Path, home: pathlib.Path,
+                   identities: StateIdentities | None = None, followed: bool = True,
+                   leaves_machine: bool = True) -> tuple[bytes | None, str | None]:
     """(bytes, None) for a file a Snapshot may carry, or (None, why)."""
     path = pathlib.Path(path)
     if identities is None:

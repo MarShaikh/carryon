@@ -403,6 +403,10 @@ def test_force_still_writes_an_ordinary_member_through_a_dotfiles_link(
 # --- the third leg: a restored History ---------------------------------------
 
 
+def landing(root, home) -> history.Landing:
+    return history.Landing(root, home, home / ".carryon" / "backups" / "t")
+
+
 def one_member_tar(name: str, data: bytes) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tf:
@@ -431,12 +435,10 @@ def test_a_restored_session_never_writes_into_state(tmp_path):
     root.parent.mkdir(parents=True)
     root.symlink_to(home / ".carryon")
 
-    _, report = history.unpack_session(
-        one_member_tar("master.key", b"deadbeef\n"),
-        {"agent": "claude-code", "cwd": str(home / "p")}, home)
+    landed = history.land({"master.key": b"deadbeef\n"}, {}, landing(root, home))
 
     assert key.read_text() == FAKE_KEY, "a Session member overwrote the key"
-    assert report.members == 0 and len(report.deferred) == 1
+    assert landed.written == [] and len(landed.owned) == 1
 
 
 def test_a_restored_session_refuses_a_member_that_spells_state(tmp_path):
@@ -446,28 +448,26 @@ def test_a_restored_session_refuses_a_member_that_spells_state(tmp_path):
     key = plant_state(home)
 
     with pytest.raises(SystemExit) as exc:
-        sync._extract_tree(one_member_tar("master.key", b"deadbeef\n"),
-                           home / ".carryon", home, [])
+        history.land({"master.key": b"deadbeef\n"}, {},
+                     landing(home / ".carryon", home))
 
     assert key.read_text() == FAKE_KEY
     assert "carryon" in str(exc.value)
 
 
 def test_restored_project_residue_never_writes_into_state(tmp_path):
-    """The residue half of the same leg: _extract_tree writes under a root
+    """The memory half of the same leg: history.land writes under a root
     derived the same way."""
     home = build_home(tmp_path)
     key = plant_state(home)
     root = home / "project"
     root.symlink_to(home / ".carryon")
-    deferred = []
 
-    written, _, _, _, _ = sync._extract_tree(
-        one_member_tar("master.key", b"deadbeef\n"), root, home, [],
-        deferred=deferred)
+    landed = history.land({"MEMORY.md": b"x\n", "master.key": b"deadbeef\n"}, {},
+                          landing(root, home))
 
     assert key.read_text() == FAKE_KEY
-    assert (written, len(deferred)) == (0, 1)
+    assert landed.written == [] and len(landed.owned) == 2
 
 
 def test_a_divergent_session_still_lands_in_the_conflicts_directory(tmp_path):
@@ -479,11 +479,10 @@ def test_a_divergent_session_still_lands_in_the_conflicts_directory(tmp_path):
     plant_state(home)
     conflicts = home / ".carryon" / "conflicts" / "uuid"
 
-    written, _, _, _, _ = sync._extract_tree(
-        one_member_tar("main.jsonl", b"{}\n"), conflicts, home, [],
-        into_state=True)
+    landed = history.file_aside({"main.jsonl": b"{}\n"}, ["main.jsonl"], conflicts,
+                                landing(home / "unused", home))
 
-    assert written == 1
+    assert landed.written == [".carryon/conflicts/uuid/main.jsonl"]
     assert (conflicts / "main.jsonl").read_bytes() == b"{}\n"
 
 

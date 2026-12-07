@@ -126,7 +126,6 @@ def test_verbose_adds_the_detail(home, capsys):
     assert f"  ~/.claude/projects/{ORPHAN}" in out, \
         "the folders with no working directory"
     assert UUID_E in out, "the Transcript holding a possible secret"
-    assert "Re-keying:" in out, "blob.bin is not UTF-8"
 
 
 def test_a_skipped_session_is_named_in_the_summary(home, capsys):

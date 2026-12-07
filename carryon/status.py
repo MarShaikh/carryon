@@ -10,7 +10,7 @@ a status neither overwrites nor authorises.
 
 The rules are the ones push and pull already ask, borrowed rather than
 restated: the tree hash says whether a Session or a project differs at all,
-`_index_veto` says when the Archive's main Transcript is longer or forked,
+`_behind_by_index` says when the Archive's main Transcript is longer or forked,
 the Bases say which side of a project moved, and `_choose_setup_source` says
 whose Setup a pull would lay down.
 """
@@ -18,14 +18,12 @@ whose Setup a pull would lay down.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import pathlib
 import re
 
-from . import archive, history, hooks, resolve, setup_mark, state
+from . import archive, discovery, history, hooks, resolve, setup_mark, state
 from .text import printable
-from .session import (_canonical_members, _digests_hash, _index_veto,
-                      _members_hash, _no_history_here)
-from .setup_out import _canon_home
 from .stored_setup import _choose_setup_source, _setup_catalogue
 from .sync import _effective_adapters, _open_destination, _require_master
 
@@ -73,7 +71,7 @@ def survey(home) -> Survey:
     unreadable = {name: {r.key for r in refused if r.catalogue == name}
                   for name in ("sessions", "projects")}
 
-    found = history.discover(home, list(effective.values()))
+    found = discovery.discover(home, list(effective.values()))
     memory, filed_sessions = _filed(index, found, home)
     filed_memory = sorted(_home_path(path, home) for _r, _m, path in memory)
     # What is filed is reported as filed and not also as something to pull:
@@ -83,7 +81,7 @@ def survey(home) -> Survey:
                        set(filed_sessions))
              + _projects(index, found, effective, home, seen.bases,
                          unreadable["projects"],
-                         {_canon_home(r.cwd, home) for r, _m, _p in memory}))
+                         {r.key for r, _m, _p in memory}))
     setup_lines, setup_from = _setup(dest, index, home, effective, seen.setup_mark)
     return Survey(dest, note, tuple(refused), items, filed_memory,
                   filed_sessions, setup_lines, setup_from)
@@ -154,14 +152,14 @@ def _pullable(meta, effective) -> bool:
     the cases pull itself reports as unrestorable are not something to
     pull."""
     agent = meta.get("agent", "")
-    return agent in effective and not _no_history_here(agent, effective)
+    return history.chats(agent, effective) is not None
 
 
 def _sessions(index, found, effective, home, unreadable, filed) -> list:
     entries = index.sessions
     local = {}
-    for session in found.sessions:
-        local.setdefault(session.uuid, []).append(session)
+    for session in found.of("sessions"):
+        local.setdefault(session.key, []).append(session)
     items = []
     for uuid, copies in sorted(local.items()):
         if uuid in unreadable:
@@ -194,38 +192,49 @@ def _session_direction(copies, entry, home):
     forked, and anything else that differs is for push to compare."""
     first = None
     for session in copies:
-        members = _canonical_members(session, home)
-        if members is None:
+        members = history.members(session, home)
+        if isinstance(members, str):
             continue
-        if _members_hash(members) == entry.get("tree_hash"):
+        if history.tree_hash(members) == entry.get("tree_hash"):
             return None
         if first is None:
             first = (session, members)
     if first is None:
         return None   # nothing here would read; push and pull say why
     session, members = first
-    canon = members.get(session.main_path, b"")
-    return PULL if _index_veto(entry, canon) is not None else PUSH
+    canon = members.get(session.main, b"")
+    return PULL if _behind_by_index(entry, canon) else PUSH
+
+
+def _behind_by_index(entry, canon: bytes) -> bool:
+    """Whether the Index alone shows this machine's main Transcript behind or
+    forked: shorter than the stored one, or not its prefix. Status reads no
+    object, so this is the one question it can answer without one."""
+    size, sha = entry.get("main_size"), entry.get("main_sha256")
+    if (not isinstance(size, int) or isinstance(size, bool) or size < 0
+            or not isinstance(sha, str)):
+        return False
+    return len(canon) < size or hashlib.sha256(canon[:size]).hexdigest() != sha
 
 
 def _projects(index, found, effective, home, known, unreadable,
               filed) -> list:
     entries = index.projects
-    local = {_canon_home(r.cwd, home): r for r in found.residues if r.cwd}
+    local = {r.key: r for r in found.of("projects") if r.key}
     items = []
     for cwd, residue in sorted(local.items()):
         if cwd in unreadable:
             continue
         label = f"memory {printable(cwd)} ({printable(residue.agent)})"
         entry = entries.get(cwd)
-        members = _canonical_members(residue, home)
-        if members is None:
+        members = history.members(residue, home)
+        if isinstance(members, str):
             continue
         if not isinstance(entry, dict):
             if members:
                 items.append((PUSH, label))
             continue
-        here = _members_hash(members)
+        here = history.tree_hash(members)
         there = entry.get("tree_hash")
         if here == there:
             continue
@@ -234,7 +243,7 @@ def _projects(index, found, effective, home, known, unreadable,
             if cwd not in filed:
                 items.append((PULL, label))   # pull's prefix rule decides
             continue
-        agreed = _digests_hash(base)
+        agreed = history.digests_hash(base)
         local_moved, archive_moved = here != agreed, there != agreed
         direction = PUSH if local_moved and not archive_moved else PULL
         if direction == PULL and cwd in filed:
@@ -264,7 +273,7 @@ def _filed(index, found, home) -> tuple:
     ~/.carryon/conflicts/<uuid>/, and only a directory named for a Session
     this machine or the Index knows is counted as one."""
     memory = resolve.filed_memory(found, home)
-    known = ({s.uuid for s in found.sessions}
+    known = ({s.key for s in found.of("sessions")}
              | set(index.sessions))
     sessions = []
     root = home / ".carryon" / "conflicts"

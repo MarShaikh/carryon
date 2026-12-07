@@ -34,7 +34,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, destinations, keyring, rekey, sync  # noqa: E402
+from carryon import archive, config, destinations, history, keyring, rekey, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -261,25 +261,18 @@ def test_a_first_push_of_a_session_fetches_nothing(pushed, tmp_path, capsys,
     assert "History: 1 Session pushed" in out
 
 
-def test_a_cheap_veto_still_costs_no_download(pushed, tmp_path, capsys,
-                                              monkeypatch):
-    """And the veto keeps its half of the bargain: a local main that cannot
-    contain the stored one is refused from the Index alone."""
+def test_a_shorter_local_main_is_skipped(pushed, tmp_path, capsys):
+    """A local main that cannot contain the stored one is never pushed over
+    it. (A push now fetches to decide: one rule, compared on the bytes.)"""
     home_b = linked(tmp_path, "home_veto", ["one"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
-
-    def boom(*args, **kwargs):
-        raise AssertionError("a veto fetched a Session object")
-    real_get_session = archive.get_session
-    monkeypatch.setattr(sync.archive, "get_session", boom)
+    _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
-    try:
-        assert sync.push(ns(apply=True), home_b) == 0
-    finally:
-        monkeypatch.setattr(sync.archive, "get_session", real_get_session)
+    assert sync.push(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
-    assert UUID_1 in out and "skip" in out
+    assert stored_session(pushed)[1] == blob_before
+    assert UUID_1 in out and "Skipped 1 Session" in out
 
 
 def test_push_with_an_identical_main_but_a_changed_tree_replaces(
@@ -424,17 +417,17 @@ def test_a_transcript_that_vanishes_mid_push_is_reported_not_raised(
     doomed = subtree / "journal.jsonl"
     doomed.write_text(jline({"step": 1}))
 
-    real_members = sync._canonical_members
+    real_members = history.members
 
-    def vanish(session, home):
+    def vanish(tree, home):
         doomed.unlink(missing_ok=True)
-        return real_members(session, home)
-    sync._canonical_members = vanish
+        return real_members(tree, home)
+    history.members = vanish
     capsys.readouterr()
     try:
         code = sync.push(ns(apply=True), pushed.home_a)
     finally:
-        sync._canonical_members = real_members
+        history.members = real_members
     out = capsys.readouterr().out
 
     assert code == 0
@@ -498,14 +491,9 @@ def test_an_empty_local_main_is_behind_rather_than_ahead(pushed, tmp_path,
     assert UUID_1 in out and "behind" in out
 
 
-def test_equal_length_divergence_is_refused_without_a_download(pushed,
-                                                               tmp_path,
-                                                               capsys,
-                                                               monkeypatch):
-    """The one length the fast path cannot answer with 'longer, so ahead': the
-    same size with different bytes. It has the prefix hash to decide with, so
-    it must call divergence on the spot rather than fetch or - far worse -
-    read equal lengths as equal Sessions."""
+def test_equal_length_divergence_is_refused(pushed, tmp_path, capsys):
+    """The same size with different bytes is a divergence, never 'equal
+    Sessions'."""
     home_b = linked(tmp_path, "home_eqlen", ["one", "TWO"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
     _, blob_before, main_before = stored_session(pushed)
@@ -514,14 +502,9 @@ def test_equal_length_divergence_is_refused_without_a_download(pushed,
         lambda text: rekey.canonicalise_jsonl(text, home_b))
     assert len(canon) == len(main_before) and canon != main_before
 
-    def boom(*args, **kwargs):
-        raise AssertionError("equal lengths needed no download to separate")
-    real_get_session = archive.get_session
-    monkeypatch.setattr(sync.archive, "get_session", boom)
     capsys.readouterr()
     assert sync.push(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
-    monkeypatch.setattr(sync.archive, "get_session", real_get_session)
 
     assert stored_session(pushed)[1] == blob_before, \
         "an equal-length divergent copy overwrote the Archive's"

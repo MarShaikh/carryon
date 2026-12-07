@@ -53,9 +53,9 @@ def test_pull_prints_a_summary_and_no_per_item_lines(home_b, capsys):
         "the Setup line comes first, as on push"
     assert ("History: 2 Sessions pulled (0 unchanged, 1 ahead here), "
             "1 project memory pulled (0 unchanged)") in out, out
-    assert ("  diverged: 1 Session - this machine's copy is kept and the "
-            "Archive's is under ~/.carryon/conflicts/:") in out, out
-    assert f"    {UUID_C} (codex)" in out, out
+    assert ("  diverged: 1 file inside Sessions - this machine's copy is kept "
+            "and the Archive's is under ~/.carryon/conflicts/:") in out, out
+    assert f"{UUID_C}.jsonl" in out, out
     assert "Setup: restored from machine 'machine-a' (pushed " in out, out
     assert "): 2 files written" in out, out
     owned = [line for line in lines if line.startswith("  skipped: ")]
@@ -87,8 +87,7 @@ def test_verbose_adds_the_per_item_lines(home_b, capsys):
     assert f"  new      {UUID_F} (claude-code)" in out, out
     assert f"  replace  {UUID_A} (claude-code)" in out, out
     assert "  write    ~/.codex/config.toml" in out, out
-    assert "  residue  " in out, out
-    assert "Re-keying:" in out, "blob.bin is not UTF-8"
+    assert "~/code/snake_case_proj - 1 file" in out, out
     assert "ADR-" not in out, out
 
 
@@ -152,15 +151,14 @@ def memory_file(home):
 
 def test_project_memory_this_machine_is_ahead_on_is_counted_so(
         home_b, capsys):
-    """A dry run cannot tell without downloading, so it says what it will
-    check; the real pull says this machine is ahead rather than dropping the
-    project from the counts."""
+    """The plan and the pull both say this machine is ahead rather than
+    dropping the project from the counts."""
     pull(home_b, capsys, apply=True)
     memory = memory_file(home_b)
     memory.write_text(memory.read_text() + "A line only B wrote.\n")
 
     _, plan = pull(home_b, capsys)
-    assert "1 project memory to check (0 unchanged)" in plan, plan
+    assert "0 project memories to pull (0 unchanged, 1 ahead here)" in plan, plan
     _, out = pull(home_b, capsys, apply=True)
     assert "0 project memories pulled (0 unchanged, 1 ahead here)" in out, out
 

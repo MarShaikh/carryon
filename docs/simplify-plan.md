@@ -249,7 +249,9 @@ landed before the first published version (#30). So these go:
 | `destinations/` | `Destination` Protocol, `Key`, dir/git/rclone, `from_spec` | 760 |
 | `archive.py` | `Index` parse/load/save, object put/get, probe, Setup objects | 385 |
 | `tars.py` | pack, read as input, unpack | 110 |
-| `history.py` | discovery for the two layouts, `Tree`, `verdict`, land | 350 |
+| `discovery.py` | the two layouts read as `Tree`s; what could not be carried | 265 |
+| `history.py` | members, the verification rule, `verdict`, land | 290 |
+| `history_legs.py` | the History half of push and pull, and its report lines | 340 |
 | `setup.py` | collect, neutralise, restore, partial merge, capture | 400 |
 | `report.py` | `Outcome` union, render | 150 |
 | `lock.py` | the Archive lock, as a context manager typed on `Wait \| NoWait` | 60 |
@@ -333,15 +335,20 @@ parsers. Tests on wording and on private functions go.
    and its parser, and `tars.py`. Index entries stay JSON objects until the
    History and Setup engines type them; the one verification rule
    (abstraction 2) lands with the History, where the checks it replaces are.
-3. **History.** `Tree`, `verdict`, `State` and its parser, the one
-   verification rule, typed Session and project entries, push and pull for the History,
-   `report.py`. The lock wraps the new push from the Index read to the seal.
-   Whatever is left of #50 in discovery gets fixed here, and CI adds Python
-   3.14 to the matrix.
+3. **History**, in two PRs.
+   - 3a (#57): `State` and its parser; a command loads it once and saves once.
+   - 3b: `Tree` (`discovery.py`), `verdict` and the one verification rule
+     (`history.py`), and one push loop and one pull loop over Sessions and
+     project memory alike (`history_legs.py`). `session.py` goes. A Session
+     diverges file by file, as its memory does. The rest of #50 is fixed in
+     discovery, and CI adds Python 3.14 to the matrix. The lock already wraps
+     push from the Index read to the seal.
 4. **Setup.** `setup.py`, the partial merge, `capture`, and the `Manifest`
-   parser.
+   parser. Index entries are typed here, all three catalogues at once, now
+   that both engines that read them are rewritten.
 5. **Commands.** init, join, recover, pair, status, resolve, handover, doctor,
-   hooks, cli. The ratchet then covers the whole package.
+   hooks, cli, and `report.py` for what they print. The ratchet then covers
+   the whole package.
 6. **Sweep.** Dead modules, docs and CONTEXT.md, ADR notes for
    abstractions 1, 2, 9 and 15.
 
