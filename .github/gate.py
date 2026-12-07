@@ -30,9 +30,12 @@ def problems(path: pathlib.Path, max_lines: int) -> list[str]:
 def main() -> int:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     gate = pyproject["tool"]["carryon"]["gate"]
-    modules = {m for package in gate["packages"] for m in (ROOT / package).rglob("*.py")}
-    paths = sorted(modules | {ROOT / p for p in gate["paths"]})
-    found = [line for p in paths for line in problems(p, gate["max-lines"])]
+    packages = {package: sorted((ROOT / package).rglob("*.py")) for package in gate["packages"]}
+    paths = sorted({m for modules in packages.values() for m in modules}
+                   | {ROOT / p for p in gate["paths"]})
+    found = [f"{package}: listed in [tool.carryon.gate] packages but holds no module"
+             for package, modules in packages.items() if not modules]
+    found += [line for p in paths for line in problems(p, gate["max-lines"])]
     for line in found:
         print(line)
     named = [str(p) for p in paths]

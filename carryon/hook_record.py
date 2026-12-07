@@ -36,8 +36,11 @@ def log(home: Path, line: str) -> None:
         return
     before = fs.read_state_bytes(path)
     lines = (before if isinstance(before, bytes) else b"").decode("utf-8", "replace").splitlines()
-    lines.append(f"{utc_now()} {' '.join(line.split())}")
-    _ = fs.write_state_bytes(path, ("\n".join(lines[-LOG_KEEP:]) + "\n").encode("utf-8"))
+    # printable: a line may carry a lone surrogate (a non-UTF-8 path, an exception's text), which
+    # no strict encoder takes, and the log is the one place nobody is watching for the error.
+    lines.append(f"{utc_now()} {printable(' '.join(line.split()))}")
+    _ = fs.write_state_bytes(path, ("\n".join(lines[-LOG_KEEP:]) + "\n").encode(
+        "utf-8", "backslashreplace"))
 
 
 def save(home: Path, failed: str | None, waiting: Waiting | None) -> None:
@@ -65,7 +68,7 @@ def last_failure(home: Path) -> str:
     failed, at = record.get("failed"), record.get("at")
     if not isinstance(failed, str) or not failed:
         return ""
-    when = (at[:_MINUTE].replace("T", " ") if isinstance(at, str) and len(at) >= _MINUTE
+    when = (printable(at[:_MINUTE].replace("T", " ")) if isinstance(at, str) and len(at) >= _MINUTE
             else "time unknown")
     return (f"Hook: the History push when a session ended ({when}) failed - "
             f"{printable(failed).rstrip('. ')}. Details in ~/.carryon/hook.log; "

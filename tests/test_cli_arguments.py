@@ -255,11 +255,6 @@ def functions_of(tree):
             if isinstance(node, ast.FunctionDef)}
 
 
-def is_args_attribute(node, dests):
-    return (isinstance(node, ast.Attribute) and node.attr in dests
-            and isinstance(node.value, ast.Name) and node.value.id == "args")
-
-
 # --- the confirmed defect: the guard was asked about the wrong path ----------
 
 

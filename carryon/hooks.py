@@ -89,7 +89,7 @@ class _Caught:
                  tb: TracebackType | None) -> bool:
         if exc is None or not (self.everything or isinstance(exc, Exception | SystemExit)):
             return False
-        if not (isinstance(exc, SystemExit) and exc.code in {None, 0}):
+        if not (isinstance(exc, SystemExit) and (exc.code is None or exc.code == 0)):
             self.why = _why(exc)
         return True
 
@@ -153,7 +153,7 @@ def _push_and_look(home: Path, pushed: list[bool]) -> str | None:
     if why is None:
         pushed.append(True)
     # Asked only after a push that went through: one that did not has nothing new to say.
-    hook_record.save(home, why, None if why else _waiting(home))
+    hook_record.save(home, why, None if why is not None else _waiting(home))
     return why
 
 
