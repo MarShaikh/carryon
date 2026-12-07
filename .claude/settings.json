@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "Edit(**/pyproject.toml)",
+      "Edit(**/.github/gate.py)",
+      "Edit(**/tests/test_journeys.py)",
+      "Edit(**/tests/test_hooks.py)"
+    ]
+  }
+}
