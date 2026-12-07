@@ -647,7 +647,7 @@ def test_a_transcript_line_with_a_surrogate_escape_does_not_brick_the_archive(
     what a tool emits when an emoji is truncated mid-pair by an output limit.
     json.loads makes it a lone surrogate; rekey re-dumps every CHANGED line
     with ensure_ascii=False, so a line that also mentions the home comes back
-    as text that will not encode - and apply_to_bytes guards the decode only.
+    as text that will not encode strictly.
 
     The crash lands between the Session objects being written and the Index
     being sealed, which is the state _canonical_members' own docstring exists
@@ -687,8 +687,8 @@ def test_a_transcript_line_with_a_surrogate_escape_does_not_brick_the_archive(
 def test_a_transcript_line_nested_past_the_recursion_limit_still_pushes(
         tmp_path, capsys):
     """The same guard as the config and state files, on the files those two
-    tests were written from: a Transcript line is read by rekey.read_cwd and
-    rewritten by canonicalise_jsonl, and both answer deep nesting with
+    tests were written from: a Transcript line is read by discovery.recorded_cwd
+    and rewritten by rekey.canonical, and both answer deep nesting with
     RecursionError where they guard ValueError. A line that will not parse
     passes through unchanged everywhere else in rekey; this one took the push
     down with it, after the Setup had been captured and reported.

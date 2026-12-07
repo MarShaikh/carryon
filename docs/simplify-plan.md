@@ -244,7 +244,7 @@ landed before the first published version (#30). So these go:
 | `model.py` | `Item` union, `Adapter`, `Config`, `State`, `Index`, `Manifest`, parsers | 350 |
 | `adapters.py` | the four declarations | 150 |
 | `fs.py` | read/write/walk, ~/.carryon guard, symlink ownership, backups | 200 |
-| `rekey.py` | canonical/expand, `--map` | 120 |
+| `rekey.py` | canonical/expand, `--map` | 165 |
 | `crypto.py`, `keyring.py`, `secrets.py` | as now, typed | 300 |
 | `destinations/` | `Destination` Protocol, `Key`, dir/git/rclone, `from_spec` | 760 |
 | `archive.py` | `Index` parse/load/save, object put/get, probe, Setup objects | 365 |
@@ -363,9 +363,18 @@ parsers. Tests on wording and on private functions go.
      does not fit the 400-line cap: `setup.py` (collect), `setup_legs.py`
      (push and pull), `stored_setup.py` (the pull's input rules), `capture.py`
      (the command and the report).
-5. **Commands.** init, join, recover, pair, status, resolve, handover, doctor,
-   hooks, cli, and `report.py` for what they print. The ratchet then covers
-   the whole package.
+5. **Commands**, in three PRs.
+   - 5a: the leaves the commands stand on, typed and on the gate: `rekey.py`
+     with its statistics cut (abstraction 11), `config.py`, `crypto.py`,
+     `keyring.py`, `secrets.py`, `prompting.py`, `development.py` and the
+     rclone provider table and setup. `bases.py` goes: `history.py` already
+     decides by the Base, and `resolve` takes its two helpers from there.
+   - 5b: sync.py becomes `commands/` (push, pull, sync, init, join, recover,
+     pair), with `choosing.py`, `pairing.py`, and `report.py` for what they
+     print.
+   - 5c: `cli.py` with argparse converters (abstraction 14), `status`,
+     `resolve`, `handover`, `doctor` (`layout.py`) and `hooks.py`. The
+     ratchet then covers the whole package.
 6. **Sweep.** Dead modules, docs and CONTEXT.md, ADR notes for
    abstractions 1, 2, 9 and 15.
 

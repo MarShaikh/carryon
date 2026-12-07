@@ -1203,9 +1203,7 @@ def test_a_home_that_will_not_resolve_is_answered_the_same_on_both_runners(
     forms = rekey.home_forms(loop)
 
     assert forms == [str(loop)], forms
-    text, stats = rekey.canonicalise_jsonl(
-        jline({"cwd": str(loop) + "/x"}), loop)
-    assert stats.rewritten_values == 1
+    text = rekey.canonical("t.jsonl", jline({"cwd": str(loop) + "/x"}).encode(), loop).decode()
     assert "~/x" in text
 
 

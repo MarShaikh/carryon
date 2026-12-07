@@ -40,9 +40,7 @@ acceptable and saying so, rather than shipping "never creates a billable
 resource silently" quietly weaker for one Provider than for the rest.
 """
 
-from __future__ import annotations
-
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 
@@ -53,26 +51,26 @@ class Field(NamedTuple):
     question: str | None = None          # asked when set
     secret: bool = False                    # asked without echo, never shown
     default: str | None = None
-    derive: Callable | None = None       # answers dict -> value
+    derive: Callable[[Mapping[str, str]], str] | None = None       # answers dict -> value
 
 
 class Provider(NamedTuple):
     key: str            # short name in the menu and in tests
     name: str           # the line the user picks
     rclone_type: str    # rclone's TYPE argument
-    fixed: tuple        # ((key, value), ...) - true of every account
-    fields: tuple       # (Field, ...)
+    fixed: tuple[tuple[str, str], ...]  # ((key, value), ...) - true of every account
+    fields: tuple[Field, ...]  # (Field, ...)
     place: str          # what the path half of the spec is called
     place_question: str
     place_costs: bool   # True when creating one is a billable resource
-    mkdir_flags: tuple = ()  # what `rclone mkdir` needs on top of the config
+    mkdir_flags: tuple[str, ...] = ()  # what `rclone mkdir` needs on top of the config
 
 
-def _r2_endpoint(answers: dict) -> str:
+def _r2_endpoint(answers: Mapping[str, str]) -> str:
     return f"https://{answers['_account_id']}.r2.cloudflarestorage.com"
 
 
-def _aws_location(answers: dict) -> str:
+def _aws_location(answers: Mapping[str, str]) -> str:
     # Used when creating buckets only, and us-east-1 is spelled by leaving
     # it out - rclone's own config flow says "Empty for US Region".
     region = answers.get("region", "")
@@ -149,7 +147,7 @@ PROVIDERS = (
 )
 
 
-def config_pairs(provider: Provider, answers: dict) -> list:
+def config_pairs(provider: Provider, answers: Mapping[str, str]) -> list[tuple[str, str]]:
     """The (key, value) pairs `rclone config create` gets for this account.
 
     Fixed pairs first, then every answered or derived field - minus the
@@ -164,7 +162,7 @@ def config_pairs(provider: Provider, answers: dict) -> list:
     pairs = list(provider.fixed)
     for field in provider.fields:
         value = values.get(field.key)
-        if field.key.startswith("_") or value in (None, ""):
+        if field.key.startswith("_") or not value:
             continue
         pairs.append((field.key, value))
     return pairs

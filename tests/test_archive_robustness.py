@@ -624,13 +624,9 @@ def test_a_transcript_holding_a_lone_surrogate_escape_pushes_and_pulls(
     Destination and the Index never sealed, which is the state that makes
     every later push and pull from every machine refuse.
 
-    Confirming rather than fixing: history.rekeyed already answers this, and
-    every re-keying call in carryon - both directions, all three trees a
-    Snapshot moves - goes through it. It was green the moment it was written,
-    which is evidence about the finding and none at all about this round's
-    fixes. rekey.apply_to_bytes below it still raises, deliberately: rekey is
-    standalone, and the guard sits at the nearest boundary that catches every
-    caller rather than at one call site.
+    Every re-keying call in carryon, in both directions, encodes its result
+    with backslashreplace, which writes the lone surrogate back as the escape
+    it arrived as.
 
     The line has to carry the home as well as the surrogate: an unchanged line
     passes through byte-identical and never reaches the encoder.
@@ -667,15 +663,13 @@ def test_a_transcript_line_nested_past_the_limit_is_carried_not_raised():
     readers in rekey - the one every re-keying pass runs through, and the cwd
     reader beside it - kept the bare ValueError they started with.
 
-    A line that will not parse passes through unchanged and is counted
-    malformed, which is what this loop already does for every other line that
+    A line that will not parse passes through unchanged, which is what this loop already does for every other line that
     will not parse.
     """
     text = "[" * 200000 + "\n" + jline({"cwd": "/Users/x/proj"}).strip()
 
-    out, stats = rekey.canonicalise_jsonl(text, "/Users/x")
+    out = rekey.canonical("t.jsonl", text.encode(), "/Users/x").decode()
 
-    assert stats.malformed == 1, "the unparseable line was not counted"
     assert out.startswith("[" * 200000), \
         "the line that would not parse was not passed through unchanged"
     assert "~/proj" in out, "the line after it was not re-keyed"
