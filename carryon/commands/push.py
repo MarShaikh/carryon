@@ -97,11 +97,12 @@ def _record(leg: history_legs.Leg, st: states.State, sent: _Sent, machine: str) 
     if sent.setup.pushed:
         leg.index.setups[machine] = entries.SetupEntry(now, stamp)
         changed = True
-        st.setup_mark = (None if sent.setup.digest is None
-                         else states.SetupMark(stamp, sent.setup.digest))
     if leg.apply and changed:
         archive.save_index(leg.dest, leg.master, leg.index)
         st.see(leg.index.revision)
+    if sent.setup.pushed:  # only once the Index that vouches for the stamp is sealed
+        st.setup_mark = (None if sent.setup.digest is None
+                         else states.SetupMark(stamp, sent.setup.digest))
     if leg.apply and sent.history is not None:
         st.bases.update(sent.history.agreed)
 

@@ -12,10 +12,9 @@ from pathlib import Path
 
 from carryon import archive, discovery, history_legs, setup, setup_legs
 from carryon import state as states
-from carryon.model import Adapter, is_list
+from carryon.commands import common, push
+from carryon.model import Adapter
 from carryon.text import counted, printable
-
-from . import common, push
 
 
 @dataclass(frozen=True)
@@ -29,11 +28,10 @@ class Asked:
 
     @classmethod
     def of(cls, args: argparse.Namespace) -> "Asked":
-        maps: object = getattr(args, "map", None)
         return cls(common.flag(args, "apply"), common.flag(args, "force"),
                    common.flag(args, "verbose"), common.flag(args, "in_sync"),
                    common.text(args, "category"),
-                   common.parse_maps([str(m) for m in maps] if is_list(maps) else None))
+                   common.parse_maps(common.texts(args, "map")))
 
 
 @dataclass

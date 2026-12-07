@@ -672,3 +672,10 @@ def test_the_dry_run_caveat_is_honest_when_the_setup_travels(partner, capsys):
         "the widened dry run kept the History-only reassurance"
     assert "can only carry more" not in widened.split("sync dry run")[1].split(
         "Dry run: would push")[0]
+
+
+def test_a_map_given_as_a_tuple_is_read_like_a_list():
+    """argparse gives a repeated flag as a list; a caller building the Namespace may not."""
+    assert common.texts(argparse.Namespace(map=("/a=/b",)), "map") == ["/a=/b"]
+    assert common.texts(argparse.Namespace(map=["/a=/b"]), "map") == ["/a=/b"]
+    assert common.texts(argparse.Namespace(), "map") is None

@@ -618,3 +618,11 @@ def test_an_ordinary_pairing_payload_still_joins(tmp_path, capsys):
                      home_b) == 0
     assert keyring.fetch_master(home=home_b) == keyring.fetch_master(
         home=home_a)
+
+
+def test_a_creation_time_past_a_floats_range_is_refused_by_name():
+    """JSON carries integers of any size and float() raises on one past its range, which was
+    an OverflowError out of `init --join` rather than the refusal every other bad payload gets."""
+    raw = json.dumps({"master": "00" * 32, "created_at": 10 ** 400}).encode()
+    with pytest.raises(SystemExit, match="did not open into a pairing payload"):
+        pairing.read_payload(raw)

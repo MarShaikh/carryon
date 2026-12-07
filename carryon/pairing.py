@@ -157,6 +157,17 @@ def read_payload(raw: bytes) -> Payload:
     return found
 
 
+def _when(created: object) -> float | None:
+    """A creation time, finite: NaN would lose every comparison and never expire."""
+    if isinstance(created, bool) or not isinstance(created, int | float):
+        return None
+    try:
+        when = float(created)  # an integer past a float's range raises rather than saturates
+    except OverflowError:
+        return None
+    return when if math.isfinite(when) else None
+
+
 def _payload(loaded: dict[str, object]) -> Payload | None:
     master, created, revision = (loaded.get("master"), loaded.get("created_at"),
                                  loaded.get("index_revision", 0))
@@ -164,8 +175,8 @@ def _payload(loaded: dict[str, object]) -> Payload | None:
         key = bytes.fromhex(master) if isinstance(master, str) else b""
     except ValueError:
         return None
-    if (len(key) != crypto.MASTER_BYTES or isinstance(created, bool)
-            or not isinstance(created, int | float) or not math.isfinite(created)):
+    when = _when(created)
+    if len(key) != crypto.MASTER_BYTES or when is None:
         return None
-    return Payload(key, float(created), revision if isinstance(revision, int)
+    return Payload(key, when, revision if isinstance(revision, int)
                    and not isinstance(revision, bool) and revision >= 0 else 0)

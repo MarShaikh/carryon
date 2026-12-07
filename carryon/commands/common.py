@@ -1,10 +1,11 @@
 """What every command shares: the flags it reads, the Destination it opens, the key it needs."""
 
 import argparse
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from carryon import config, crypto, destinations, fs, keyring, rekey
 from carryon.adapters import ADAPTERS
@@ -28,6 +29,14 @@ def flag(args: argparse.Namespace, name: str) -> bool:
 def text(args: argparse.Namespace, name: str) -> str | None:
     value: object = getattr(args, name, None)
     return None if value is None else str(value)
+
+
+def texts(args: argparse.Namespace, name: str) -> list[str] | None:
+    """A repeated flag's values: argparse gives a list, and a caller may give a tuple."""
+    value: object = getattr(args, name, None)
+    if not isinstance(value, list | tuple):
+        return None
+    return [str(item) for item in cast("Sequence[object]", value)]
 
 
 def utc_now() -> str:
@@ -112,7 +121,7 @@ def machine_name(given: str | None, fallback: str | None = None) -> str:
     return machine
 
 
-def parse_maps(pairs: list[str] | None) -> tuple[tuple[str, str], ...]:
+def parse_maps(pairs: Sequence[str] | None) -> tuple[tuple[str, str], ...]:
     why = rekey.map_refusal(pairs)
     if why is not None:
         raise SystemExit(why)

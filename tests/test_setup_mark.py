@@ -165,3 +165,21 @@ def test_a_mark_that_cannot_be_written_is_a_warning_not_a_raise(
     out = capsys.readouterr().out
     assert "could not record what this machine has seen" in out
     assert "whether this Setup is current" in out
+
+
+def test_a_push_whose_index_seal_fails_leaves_the_mark_as_it_was(home_a, monkeypatch):
+    """The mark names a stamp the Index vouches for, so it moves only once that Index is
+    sealed. The State is saved however the command ends, so a mark set before a seal that
+    then fails would name a Setup no Index records - and status would call it in step."""
+    home, spec = home_a
+    assert push_cmd.run(ns(apply=True), home) == 0
+    before = mark(home, spec)
+    (home / ".claude" / "CLAUDE.md").write_text("Changed instructions.\n")
+
+    def refuse(*_args, **_kw):
+        raise SystemExit("the Destination refused the Index")
+    monkeypatch.setattr(archive, "save_index", refuse)
+
+    with pytest.raises(SystemExit, match="refused the Index"):
+        push_cmd.run(ns(apply=True), home)
+    assert mark(home, spec) == before

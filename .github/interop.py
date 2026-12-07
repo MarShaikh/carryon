@@ -30,7 +30,8 @@ import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import keyring, rekey, sync  # noqa: E402
+from carryon import keyring, rekey  # noqa: E402
+from carryon.commands import init, pair, pull, push  # noqa: E402
 
 SESSION = "11111111-1111-4111-8111-111111111111"
 PROJECT = "code/app"
@@ -84,9 +85,9 @@ def seal(where: pathlib.Path, version: str) -> None:
         + jline({"type": "user", "text": f"edit {cwd}/main.py"}))
 
     archive = where / "archive"
-    run("init", sync.init, ns(dest=str(archive), machine="sealer"), home)
-    run("push", sync.push, ns(apply=True), home)
-    code = PAIR_CODE.search(run("pair", sync.pair, ns(), home)).group(1)
+    run("init", init.run, ns(dest=str(archive), machine="sealer"), home)
+    run("push", push.run, ns(apply=True), home)
+    code = PAIR_CODE.search(run("pair", pair.run, ns(), home)).group(1)
     (where / "code").write_text(code)
     (where / "sealed-by").write_text(version)
 
@@ -95,9 +96,9 @@ def unseal(where: pathlib.Path, version: str) -> None:
     home = pathlib.Path(tempfile.mkdtemp()) / "home_b"
     home.mkdir()
     code = (where / "code").read_text()
-    run("join (the pairing exchange)", sync.init,
+    run("join (the pairing exchange)", init.run,
         ns(dest=str(where / "archive"), join=code, machine="opener"), home)
-    run("pull (the sealed Setup and History)", sync.pull, ns(apply=True), home)
+    run("pull (the sealed Setup and History)", pull.run, ns(apply=True), home)
 
     cwd = str(home / PROJECT)
     session = (home / ".claude" / "projects" / rekey.encode_project_dir(cwd)
