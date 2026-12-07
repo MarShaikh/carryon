@@ -202,3 +202,19 @@ README is maintained by hand and is not this ADR's to rewrite.
 ADR-0013 is unaffected. It was argued from what a Setup *is* rather than from the
 scanner, so a Setup still carries a capability and not the workshop that built
 it, whether or not a credential would have been refused.
+
+## The legacy readers are gone
+
+> Note, 2026-12-07 (docs/simplify-plan.md abstraction 15).
+
+No published release ever wrote a plaintext Setup or an `encrypt_all` key:
+this decision landed before carryon's first PyPI release. So the rewrite
+dropped what this ADR added for installs that never existed:
+
+- the retired-setting category above. `model.parse_config` (formerly
+  `config.validate`) now refuses `encrypt_all` like any other unknown key;
+- the refusal and sweep of a plaintext `carryon/setups/<machine>/` directory;
+- the `index_stamp`/`stamp` pair the freshness check chose between. A Setup's
+  Index entry is one typed `entries.SetupEntry` with one `stamp`, and the
+  sealed `SETUP.stamp` is checked against it (ADR-0002's 2026-12-07
+  amendment).

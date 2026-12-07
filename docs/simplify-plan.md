@@ -71,6 +71,13 @@ a Setup. The Index revision high-water mark stays and is one int per
 Destination. Pushes keep writing every field 0.2.x reads (`main_path`,
 `main_size`, `main_sha256`, `SETUP.stamp`), so the format does not move.
 
+As built: a Session is verified by its main Transcript's `main_sha256`, not
+its `tree_hash`, because 0.2.x computed a Session's `tree_hash` from a second
+read of the files, which can differ from what was packed. Project memory is
+verified by `tree_hash` and a Setup by `stamp`. The casefold vouching stays,
+in `stored_setup._vouched`: a case-folding filesystem can hand a Setup back
+under another case. ADR-0002 has the amendment.
+
 ### 3. Validation at every use → parse once at five boundaries
 
 Most branches are `isinstance` checks on dict fields, repeated wherever the
@@ -150,6 +157,13 @@ def read(path: Path) -> bytes | Refused
 
 `Refused` carries the reason. Nothing raises across the seam.
 
+As built: the seam does not raise, but the names stayed. `fs.write_owned`
+(five parameters) returns the reason it would not write, or None; `owner_of`
+became `fs.held_by`; `fs.plan` still splits a batch of writes into those to
+do and those something else holds; and carryon's own files go through
+`fs.read_state_bytes` and `fs.write_state_bytes`. There is no `fs.write` or
+`fs.read`.
+
 ### 9. Guarding ~/.carryon by inode walk → by path plus key inode
 
 Every read today carries a `StateIdentities` set (every `(dev, ino)` under
@@ -159,6 +173,11 @@ the config that names the Destination. After the change: refuse any path that
 resolves under ~/.carryon, plus any file whose inode is `master.key`'s. That
 is the same guarantee for what matters, and nothing has to be threaded
 through.
+
+As built: not built. The narrower check would stop refusing a hard link to any
+other file under ~/.carryon (config.json, state.json, a backup, a filed
+conflict), and the walk already reaches every leg, so it stays. ADR-0008 has
+the note.
 
 ### 10. Hand-built reports → `Outcome` union and one renderer
 
@@ -229,7 +248,7 @@ landed before the first published version (#30). So these go:
 - `resolve`
 - **the Archive lock** (`lock.py`). It is an flock on `~/.carryon/archive.lock`,
   re-entrant within a process. A typed command waits `TYPED_WAIT` and then
-  refuses, naming the lock. The hook job gets `lock.Held`. It wraps every
+  refuses, naming the lock. The hook job gets `lock.HeldError`. It wraps every
   Archive write, including the one Index read-modify-seal, and it keeps doing
   so once PRs 2 and 3 replace push and pull.
 - **hooks** (`hooks.py`). `hooks install` and `uninstall` merge into
@@ -333,6 +352,10 @@ the exit codes. A few focused seams get table tests:
 The hostile-archive and hostile-destination cases stay as tables at those
 parsers. Tests on wording and on private functions go.
 
+As built: `main(argv, env)` was dropped. The tests point `Path.home()` with
+monkeypatch, and moving about 1,400 of them onto an `Env` would churn the
+suite without changing what it proves.
+
 ## Delivery: one green PR at a time, from a worktree off main
 
 0. **Gate.** Python floor goes to 3.11, pytest only, ruff and pyright config
@@ -394,6 +417,13 @@ parsers. Tests on wording and on private functions go.
      an `Env` is a change of its own.
 6. **Sweep.** Dead modules, docs and CONTEXT.md, ADR notes for
    abstractions 1, 2, 9 and 15.
+   As built: ADR-0002 has an amendment for 1 and 2, ADR-0008 a note that 9
+   was weighed and kept, and ADR-0014 a note for 15. ADR-0009 and ADR-0010
+   get notes saying where the functions they name live now; their text is
+   left as decided. Test comments that named `sync.*` in the present tense
+   now name the module that holds the code. `lock.lock_path` and three unused
+   test helpers went. `keyring.forget_master` stays although only tests call
+   it: they use it to reset the key between steps.
 
 Each PR deletes the tests for what it replaced and adds the behaviour tests
 that cover it. `tests/test_hooks.py` runs the real CLI as a subprocess, and it

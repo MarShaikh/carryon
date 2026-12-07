@@ -194,9 +194,6 @@ class FakeRclone:
         """Answer lsf with these exact bytes - one per call, last repeating."""
         self._set(listing=[base64.b64encode(raw).decode() for raw in raws])
 
-    def honest_listing(self):
-        self._set(listing=None)
-
     def fail(self, verb, code=1, after=0):
         self._set(fail=dict(json.loads(self.control.read_text()
                                        or "{}").get("fail", {}),
@@ -390,10 +387,6 @@ def test_a_copyto_that_writes_nothing_is_not_a_push(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "Setup: pushed" not in out, \
         "a push that stored nothing reported a stored Setup"
-
-
-def stored_text(fake, rel: str) -> str:
-    return (fake.root / "archive" / "carryon" / rel).read_text()
 
 
 def stored_setup_text(fake, home, machine, member: str) -> str:
@@ -1174,7 +1167,7 @@ def test_the_root_is_not_a_path_a_map_may_name(tmp_path, capsys):
     directory name, and the restored CLAUDE.md - 'and/or' came back as
     'and/tmp/relocatedor' - at exit 0.
 
-    Driven through sync.pull rather than the CLI, because that is the second
+    Driven through commands.pull rather than the CLI, because that is the second
     door: the refusal used to sit in cli.cmd_pull only, so every other caller
     of pull - this suite included - walked past it."""
     home_a = build_claude_home(tmp_path)

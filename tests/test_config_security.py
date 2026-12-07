@@ -9,7 +9,7 @@ same Archive's History. The config that names the Destination and the
 high-water mark that detects a rollback live there too.
 
 Two ways a string comparison against '.carryon' misses the directory, and both
-must be closed on BOTH legs - capture (config.py) and restore (sync.py):
+must be closed on BOTH legs - capture (config.py) and restore (stored_setup.py):
 
   case    APFS and NTFS fold case, so '~/.Carryon/master.key' IS
           '~/.carryon/master.key' - one file under two names.
@@ -31,10 +31,8 @@ folded. Every home here is synthetic; the "master.key" is invented bytes.
 """
 
 import dataclasses
-import io
 import pathlib
 import sys
-import tarfile
 
 import pytest
 
@@ -248,7 +246,7 @@ def test_capture_positive_control_an_ordinary_path_still_carries(tmp_path):
     assert adapter.items[0].category == CONFIG
 
 
-# --- the restore leg: sync._setup_target must refuse the same -----------------
+# --- the restore leg: stored_setup._target must refuse the same --------------
 #
 # The restore leg already folded case on parts[0], so the case-variant test
 # below was green before the fix - it is a regression guard, not the red one.
@@ -405,15 +403,6 @@ def test_force_still_writes_an_ordinary_member_through_a_dotfiles_link(
 
 def landing(root, home) -> history.Landing:
     return history.Landing(root, home, home / ".carryon" / "backups" / "t")
-
-
-def one_member_tar(name: str, data: bytes) -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tf:
-        info = tarfile.TarInfo(name)
-        info.size = len(data)
-        tf.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
 
 
 def test_a_restored_session_never_writes_into_state(tmp_path):

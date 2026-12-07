@@ -360,3 +360,17 @@ size of the damage it is about, because a check that descends a level while its
 remedy stays at the level above is how a rule written to protect one Session
 came to refuse an Archive. And when a fix comes up for review, review its
 boundary rather than its instance.
+
+## Where the doors named above live now
+
+> Note, 2026-12-07 (the simplification rewrite). The text above is left as it
+> was decided. The functions it names have moved:
+
+- `external.write_owned` is `fs.write_owned`.
+- `config.read_state_bytes` is `fs.read_state_bytes`.
+- `cli._named_path` is `arguments.named_path`. The parser reaches the door
+  through two argparse converters: `arguments.PathArg` calls `named_path` for
+  a path, and `arguments.Spelled` calls `arguments.spelling` for text that
+  becomes a name elsewhere. A subcommand receives an argument that has
+  already been through the door.
+- `archive.tar_members` is `tars.tar_members`.

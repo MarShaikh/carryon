@@ -10,10 +10,10 @@ uv run --extra dev pytest -q                  # in parallel, ~40s; -n0 for seria
 uv run --extra dev python .github/gate.py
 ```
 
-CI runs the whole suite on macOS and Ubuntu, under Python 3.11 (the floor) and
-3.13, for every pull request that changes code or tests. It never runs a
-selection of the suite: nearly every test module reaches nearly every carryon
-module through its imports, so a selection would skip little and miss the
+CI runs the whole suite on macOS and Ubuntu, under Python 3.11 (the floor),
+3.13 and 3.14, for every pull request that changes code or tests. It never
+runs a selection of the suite: nearly every test module reaches nearly every
+carryon module through its imports, so a selection would skip little and miss the
 failures that matter. `.github/scope.py` skips whole jobs instead (a docs-only
 change runs none), and the `ci` job is the one result to read.
 
@@ -32,11 +32,12 @@ uvx diff-cover coverage.xml --compare-branch origin/main   # changed lines
 ## The gate
 
 `.github/gate.py` runs `ruff check --ignore-noqa` (every rule, with the
-complexity caps in `pyproject.toml`) and pyright strict over the paths listed
-in `[tool.carryon.gate]`, and fails any of them over 400 lines. It allows no
-per-line escape: no `noqa`, no `type: ignore`, no `pyright:` comment. A module
-joins the list once it passes and never leaves it, so the list grows until it
-covers the package (see [simplify-plan.md](simplify-plan.md)).
+complexity caps in `pyproject.toml`) and pyright strict over every module of
+each package in `[tool.carryon.gate]` `packages` (all of `carryon`) and the
+scripts in its `paths`, and fails any of them over 400 lines. A new module is
+gated without anyone listing it, and a package that holds no module fails the
+gate rather than passing it empty. It allows no per-line escape: no `noqa`, no
+`type: ignore`, no `pyright:` comment (see [simplify-plan.md](simplify-plan.md)).
 
 What the suite does and does not exercise is in
 [trust.md](trust.md#what-the-tests-do-not-cover).
