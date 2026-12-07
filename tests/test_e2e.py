@@ -461,13 +461,10 @@ def test_a_real_push_leaves_the_setup_sealed_and_its_bookkeeping_intact(
     assert b"settings.json" not in blob, \
         "the names have to go too, or the Destination still reads the shape"
 
-    opened = tmp_path / "opened-setup"
-    archive.get_setup(dest, master, "mac-a", opened)
-    assert (opened / "claude" / "settings.json").read_bytes() == \
-        b'{"model": "opus"}'
-    assert (opened / "claude" / "skills" / "mine" / "SKILL.md").read_bytes() \
-        == b"authored here\n"
-    manifest = json.loads((opened / "MANIFEST.json").read_text())
+    opened = archive.get_setup(dest, master, "mac-a")
+    assert opened["claude/settings.json"] == b'{"model": "opus"}'
+    assert opened["claude/skills/mine/SKILL.md"] == b"authored here\n"
+    manifest = json.loads(opened["MANIFEST.json"])
     skills = [i for a in manifest["agents"].values() for i in a["items"]
               if i["kind"] == "skills"][0]
     assert skills["carried"] == ["mine"]

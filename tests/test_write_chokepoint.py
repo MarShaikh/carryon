@@ -7,9 +7,8 @@ write side was left as four separate answers, and the seventh round found the
 same defect in each of the places nobody had reviewed:
 
   ~/.carryon/staging   made with a bare mkdir, so a link at that name sent a
-                       whole plaintext Setup into the tree it pointed at - and
-                       PERMANENTLY when the credential scan refused the Setup,
-                       since a refusal keeps the staging tree on purpose.
+                       whole plaintext Setup into the tree it pointed at. A
+                       Setup is now collected in memory and never staged.
   ~/.carryon/git       the same bare mkdir one directory over, leaving the
                        clone - index.enc and every plaintext Setup file in it -
                        inside somebody else's repository.
@@ -43,9 +42,10 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import (capture, config, fs, history,  # noqa: E402
+from carryon import (config, fs, history,  # noqa: E402
                      keyring, sync)
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.hostile_archive import (GOOD_SETTINGS, build_home_a,  # noqa: E402
                                    link_home, ns, reread_setup)
 from tests.timeouts import time_limit  # noqa: E402
@@ -85,101 +85,27 @@ def initialised(tmp_path, home=None):
 # --- ~/.carryon/staging ------------------------------------------------------
 
 
-def test_a_link_at_the_staging_root_is_not_written_through(tmp_path, capsys,
-                                                           monkeypatch):
+def test_a_push_stages_no_plaintext_setup_on_disk(tmp_path, capsys):
     """`~/.carryon/staging -> ~/dotfiles`, then `push --apply`.
 
-    The staging tree is a whole plaintext Setup - settings, standing
-    instructions, slash commands - and the mkdir that made room for it asked
-    nobody. ADR-0007 is a rule about every write carryon makes, and this is
-    the same defect fs.write_state_bytes was written for, one directory
-    over.
-
-    The sweep at the end of a clean push is stubbed out, because what is under
-    test is what carryon WRITES rather than what it tidies up afterwards: the
-    files were in the user's repository while the push ran, a sync client
-    watching that directory had them, and the refused-Setup case one test down
-    does not tidy up at all.
-    """
-    home, _ = initialised(tmp_path)
-    victim = victim_tree(tmp_path)
-    (home / ".carryon" / "staging").symlink_to(victim)
-    monkeypatch.setattr(sync.shutil, "rmtree", lambda *a, **kw: None)
-
-    sync.push(ns(apply=True, category="config,capability,knowledge"), home)
-    report = capsys.readouterr().out
-
-    assert not files_under(victim), (
-        "a plaintext Setup was staged inside a tree carryon does not own:\n"
-        + "\n".join(files_under(victim)))
-    # The summary line used to blame a credential for every Setup refusal,
-    # which since ADR-0014 is the one cause that can never produce one.
-    assert "Setup: not pushed - carryon can't stage it: " in report, report
-    assert "credential is in the capture set" not in report, report
-
-
-def test_a_refused_setup_is_never_left_in_a_tree_carryon_does_not_own(
-        tmp_path, capsys):
-    """The permanent case, and the worst one.
-
-    A refused capture keeps its staging tree on purpose, for the user to
-    inspect - so the one Setup carryon refuses to publish is the one that
-    stays behind. Through a link at ~/.carryon/staging that is a refused
-    Setup deposited inside a repository, under a report line telling the
-    user not to transfer it.
-
-    The planted key no longer causes the refusal - ADR-0014 names a
-    credential and carries it - so what refuses here is the staging link
-    itself. The property is unchanged: nothing lands in the victim tree."""
+    The staging tree was a whole plaintext Setup, and a link at its name sent it into the tree
+    it pointed at - permanently when the Setup was refused. A Setup is now collected into
+    memory and sealed from there, so nothing is staged anywhere: the link receives nothing and
+    the push still publishes, credential and all, inside the seal (ADR-0014)."""
     home, _ = initialised(tmp_path)
     (home / ".claude" / "CLAUDE.md").write_text(PLANTED_KEY)
     victim = victim_tree(tmp_path)
     (home / ".carryon" / "staging").symlink_to(victim)
 
-    sync.push(ns(apply=True, category="config,capability,knowledge"), home)
-    capsys.readouterr()
-
-    left = files_under(victim)
-    assert not left, ("the Setup carryon refused to publish was left in a "
-                      "tree carryon does not own: " + ", ".join(left))
-
-
-@pytest.mark.parametrize("shape", ["file", "dangling"])
-def test_something_that_is_not_a_directory_at_the_staging_root_is_a_sentence(
-        shape, tmp_path, capsys):
-    """A FileExistsError out of push, after the recovery key has been printed
-    and before any report, is exactly the defect fs.write_state_bytes'
-    docstring claims to have closed: 'exist_ok forgives only for a directory,
-    and that was a traceback out of init and out of every pairing'."""
-    home, _ = initialised(tmp_path)
-    standing = home / ".carryon" / "staging"
-    if shape == "file":
-        standing.write_text("not a directory\n")
-    else:
-        standing.symlink_to(tmp_path / "nowhere")
-
-    code = sync.push(ns(apply=True, category="config,capability,knowledge"),
-                     home)
-    report = capsys.readouterr().out
-
-    assert code != 0, report
-    assert "staging" in report
-
-
-def test_an_ordinary_push_still_stages_and_publishes_a_setup(tmp_path, capsys):
-    """The positive control: nothing above may turn an everyday push into a
-    refusal, and the staging tree must still be cleaned up afterwards."""
-    home, _ = initialised(tmp_path)
-
-    code = sync.push(ns(apply=True, category="config,capability,knowledge"),
-                     home)
+    code = sync.push(ns(apply=True, category="config,capability,knowledge"), home)
     report = capsys.readouterr().out
 
     assert code == 0, report
+    assert not files_under(victim), (
+        "a plaintext Setup was written inside a tree carryon does not own:\n"
+        + "\n".join(files_under(victim)))
     stored = reread_setup(tmp_path / "archive", "machine-a")
     assert (stored / "claude" / "settings.json").read_text() == GOOD_SETTINGS
-    assert not list((home / ".carryon" / "staging").glob("setup-*")), \
-        "the staging tree was left behind by a clean push"
 
 
 # --- ~/.carryon/git ----------------------------------------------------------
@@ -386,7 +312,7 @@ def test_capture_does_not_write_through_a_link_in_the_out_directory(tmp_path,
     (out / "claude").mkdir(parents=True)
     (out / "claude" / "settings.json").symlink_to(managed)
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert managed.read_text() == MANAGED, (
@@ -407,7 +333,7 @@ def test_capture_does_not_write_through_a_link_inside_a_captured_tree(
     (out / "claude" / "commands").mkdir(parents=True)
     (out / "claude" / "commands" / "ship.md").symlink_to(managed)
 
-    capture.run(out=out, dry=False, home=home)
+    capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert managed.read_text() == MANAGED, \
@@ -421,7 +347,7 @@ def test_an_ordinary_capture_writes_everything_it_declares(tmp_path, capsys):
     home = build_home_a(tmp_path)
     out = tmp_path / "out"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert code == 0, report

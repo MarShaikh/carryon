@@ -73,27 +73,6 @@ def pack(entries: Iterable[tuple[str, bytes]]) -> bytes:
     return buffer.getvalue()
 
 
-def _inside(root: Path, path: Path) -> bool:
-    real_root, real = os.path.realpath(root), os.path.realpath(path)
-    return real == real_root or real.startswith(real_root.rstrip(os.sep) + os.sep)
-
-
-def unpack_into(tar_bytes: bytes, dst_dir: Path | str, what: object = None) -> int:
-    """Write every member under `dst_dir`, which the caller made; refuse one that lands outside."""
-    root = Path(dst_dir)
-    written = 0
-    for name, data in tar_members(tar_bytes, what):
-        target = root / name
-        if not _inside(root, target):
-            raise ObjectRefused(f"a member of {printable(str(what))} lands outside the directory "
-                                "it is being read into - refusing to write through it. Nothing "
-                                "more was read from that object.")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _ = target.write_bytes(data)
-        written += 1
-    return written
-
-
 def tree_hash(root: Path | str) -> str:
     """One hash over every file's path and content under `root`; links are not followed."""
     base = Path(root)

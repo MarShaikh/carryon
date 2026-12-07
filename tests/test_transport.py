@@ -18,6 +18,7 @@ import tarfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture  # noqa: E402
+from tests import capturing  # noqa: E402
 
 
 def build_home(tmp_path) -> pathlib.Path:
@@ -36,7 +37,7 @@ def test_archive_contains_the_bundle(tmp_path):
     out = tmp_path / "bundle"
     archive = tmp_path / "bundle.tar.gz"
 
-    code, _ = capture.run(out=out, dry=False, home=home, archive=archive)
+    code, _ = capturing.run(out=out, dry=False, home=home, archive=archive)
     assert code == 0
     assert archive.exists()
 
@@ -51,7 +52,7 @@ def test_archive_is_not_written_on_a_dry_run(tmp_path):
     home = build_home(tmp_path)
     archive = tmp_path / "bundle.tar.gz"
 
-    code, _ = capture.run(out=tmp_path / "b", dry=True, home=home, archive=archive)
+    code, _ = capturing.run(out=tmp_path / "b", dry=True, home=home, archive=archive)
     assert code == 0
     assert not archive.exists()
 
@@ -77,7 +78,7 @@ def test_a_credential_is_named_over_an_archive_that_is_still_written(tmp_path,
         '{"key": "sk-ant-api03-PLANTEDPLANTEDPLANTEDPLANTED"}')
     archive = tmp_path / "bundle.tar.gz"
 
-    code, _ = capture.run(out=tmp_path / "b", dry=False, home=home, archive=archive)
+    code, _ = capturing.run(out=tmp_path / "b", dry=False, home=home, archive=archive)
 
     printed = capsys.readouterr().out
     assert code == 0, "reported, not refused (ADR-0014)"
@@ -91,7 +92,7 @@ def test_archive_entries_are_contained_under_one_top_level_dir(tmp_path):
     """So `tar xzf` on the other machine cannot scatter files across $HOME."""
     home = build_home(tmp_path)
     archive = tmp_path / "bundle.tar.gz"
-    capture.run(out=tmp_path / "bundle", dry=False, home=home, archive=archive)
+    capturing.run(out=tmp_path / "bundle", dry=False, home=home, archive=archive)
 
     with tarfile.open(archive) as tar:
         names = tar.getnames()

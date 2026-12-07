@@ -536,9 +536,8 @@ def test_push_reports_a_setup_credential_and_publishes_it_sealed(
     assert planted.encode() not in dest.read("carryon/setups/machine-a.tar.enc"), \
         "the credential is readable at the Destination - the case for sealing"
 
-    opened = tmp_path / "opened"
-    archive.get_setup(dest, master, "machine-a", opened)
-    assert (opened / "claude" / "settings.json").read_text() == planted, \
+    opened = archive.get_setup(dest, master, "machine-a")
+    assert opened["claude/settings.json"].decode() == planted, \
         "the reported file was dropped rather than carried"
 
     assert len(dest.list("carryon/sessions/")) == 4, \

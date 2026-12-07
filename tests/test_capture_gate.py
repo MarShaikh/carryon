@@ -41,6 +41,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config, keyring, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
     archive_plaintext_containing, build_home_a, files_containing, ns)
 from tests.timeouts import time_limit  # noqa: E402
@@ -97,7 +98,7 @@ def test_a_hard_link_to_the_master_key_in_a_declared_tree_is_refused(tmp_path,
     os.link(key, home / ".claude" / "commands" / "notes.md")
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert not key_bytes_under(out), \
@@ -119,7 +120,7 @@ def test_a_hard_link_reached_through_a_symlink_is_refused(tmp_path):
     (home / ".claude" / "commands" / "notes.md").symlink_to(decoy)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
 
     assert not key_bytes_under(out)
     assert code != 0
@@ -136,8 +137,8 @@ def test_a_handpicked_hard_link_to_the_key_is_refused(tmp_path):
     out = tmp_path / "setup"
 
     cfg = config.load(home)
-    with sync._swapped_registry(sync._effective_adapters(cfg, home)):
-        code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home,
+                            adapters=sync._effective_adapters(cfg, home))
 
     assert not key_bytes_under(out)
     assert code != 0
@@ -194,7 +195,7 @@ def test_an_ordinary_multiply_linked_file_outside_state_is_still_carried(
     os.link(twin, home / ".claude" / "commands" / "twin.md")
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
 
     assert code == 0
     assert (out / "claude" / "commands" / "twin.md").read_text() == \
@@ -222,8 +223,8 @@ def test_a_member_link_out_of_home_in_a_handpicked_tree_is_refused(tmp_path,
     out = tmp_path / "setup"
 
     cfg = config.load(home)
-    with sync._swapped_registry(sync._effective_adapters(cfg, home)):
-        code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home,
+                            adapters=sync._effective_adapters(cfg, home))
     report = capsys.readouterr().out
 
     assert not files_containing(out, "not this machine's to publish"), \
@@ -246,7 +247,7 @@ def test_a_member_link_out_of_home_in_an_adapter_tree_is_refused(tmp_path):
         outside / "loot.txt")
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
 
     assert not files_containing(out, "not this machine's to publish")
     assert code != 0
@@ -288,7 +289,7 @@ def test_an_item_whose_own_root_is_linked_out_of_home_is_still_carried(
     commands.symlink_to(elsewhere)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
 
     assert code == 0
     assert (out / "claude" / "commands" / "ship.md").read_text() == \
@@ -353,7 +354,7 @@ def test_a_broken_link_in_a_captured_tree_is_reported_not_raised(tmp_path,
         home / "nowhere" / "gone.md")
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert code == 0, "an ordinary broken link refused the whole Setup"
@@ -372,7 +373,7 @@ def test_an_unreadable_file_in_a_captured_tree_is_reported_not_raised(
     locked.chmod(0o000)
     out = tmp_path / "setup"
     try:
-        code, _ = capture.run(out=out, dry=False, home=home)
+        code, _ = capturing.run(out=out, dry=False, home=home)
         report = capsys.readouterr().out
     finally:
         locked.chmod(0o600)
@@ -390,7 +391,7 @@ def test_an_unreadable_declared_file_is_reported_not_raised(tmp_path, capsys):
     settings.chmod(0o000)
     out = tmp_path / "setup"
     try:
-        code, _ = capture.run(out=out, dry=False, home=home)
+        code, _ = capturing.run(out=out, dry=False, home=home)
         report = capsys.readouterr().out
     finally:
         settings.chmod(0o600)
@@ -413,7 +414,7 @@ def test_a_fifo_in_a_captured_tree_is_skipped_by_both_walks(tmp_path, capsys):
     # walk and the gate both refuse a fifo today, and a regression in either
     # is a capture that never returns rather than one that answers wrong.
     with time_limit(what="the capture never came back from the pipe"):
-        code, _ = capture.run(out=out, dry=False, home=home)
+        code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert code == 0
@@ -432,7 +433,7 @@ def test_a_json_strip_item_that_is_not_json_is_reported_not_raised(tmp_path,
     (cursor / "cli-config.json").write_text("{not json")
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert code == 0

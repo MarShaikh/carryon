@@ -13,9 +13,10 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon.manifest import to_json  # noqa: E402
-from carryon import capture  # noqa: E402
+from carryon import capture, setup  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.model import CATEGORIES, CONFIG, HISTORY, SETUP_CATEGORIES  # noqa: E402
+from tests import capturing  # noqa: E402
 
 
 def build_home(tmp_path) -> pathlib.Path:
@@ -48,7 +49,7 @@ def build_home(tmp_path) -> pathlib.Path:
 
 
 def run(home, out, **kw):
-    code, typed = capture.run(out=out, dry=False, home=home, **kw)
+    code, typed = capturing.run(out=out, dry=False, home=home, **kw)
     return code, to_json(typed)  # as MANIFEST.json holds it
 
 
@@ -117,7 +118,7 @@ def test_a_planted_credential_is_named_and_the_capture_still_writes(tmp_path,
 def test_dry_run_writes_nothing(tmp_path):
     home = build_home(tmp_path)
     out = tmp_path / "bundle"
-    code, _ = capture.run(out=out, dry=True, home=home)
+    code, _ = capturing.run(out=out, dry=True, home=home)
 
     assert code == 0
     assert not out.exists()
@@ -199,19 +200,17 @@ def test_the_engine_skips_chats_even_when_history_is_in_the_wanted_set(tmp_path)
     """The kind check is a second guard, independent of category filtering."""
     home = build_home(tmp_path)
     add_fake_session(home)
-    out = tmp_path / "bundle"
-    cap = capture.Capture(out, dry=False, home=home)
-
-    entry = capture._capture_agent(cap, ADAPTERS["claude-code"],
-                                   set(CATEGORIES))
-    assert all(i.kind != "chats" for i in entry.items)
-    assert not (out / "history").exists()
+    collected = setup.collect(home, {"claude-code": ADAPTERS["claude-code"]},
+                              set(CATEGORIES))
+    assert isinstance(collected, setup.Collected)
+    assert all(i.kind != "chats" for i in collected.manifest.agents["claude-code"].items)
+    assert not any(rel.startswith("history") for rel in collected.files)
 
 
 def test_requesting_history_from_capture_refuses_with_directions(tmp_path):
     home = build_home(tmp_path)
     with pytest.raises(SystemExit) as exc:
-        capture.run(out=tmp_path / "bundle", dry=True, home=home,
+        capturing.run(out=tmp_path / "bundle", dry=True, home=home,
                     want_categories={HISTORY})
     assert "carryon push" in str(exc.value)
 

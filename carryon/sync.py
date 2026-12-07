@@ -18,26 +18,14 @@ rules went, in CONTEXT.md's words:
     state           what this machine has seen of each Archive - the
                     High-water mark, the Setup mark and the Bases - loaded
                     once per command and saved once
-    session         the Session - the smallest thing carryon moves as a unit,
-                    settled member by member, one rule on both legs
-    authentication  Authenticated - the tag over a Setup tree, and the one
-                    freshness rule both Setup legs ask
-    stored_setup    what a Destination serves as a Setup, turned into
-                    something either leg can act on
-    setup_out       a Setup on the way out - made machine-neutral, merged,
-                    overlaid and sealed
-    setup_in        a Setup on the way in - which stored item this machine
-                    writes, and where
+    history_legs    the History half of push and pull
+    setup           this machine's Setup, read into memory, fail-closed
+    setup_legs      the Setup half of push and pull
+    stored_setup    what a Destination serves as a Setup: which one a pull
+                    may use, and where each of its items may land
 
-The one non-obvious decision, and the reason two of those helpers stayed: the
-capture engine reads the shared adapter registry as a module global, so push
-swaps the registry's *contents* in place - excludes applied, handpicked paths
-added (ADR-0008) - for the duration of the capture. `capture` and
-`is_installed` alias the same dict, so mutating it is the one change both
-see, and the engine keeps its promise of never learning about any particular
-caller. `_swapped_registry` and `_captured_state_reads` are that swap, they
-are part of the sequencing rather than of any rule below, and cli.py reaches
-for the first of them on this module.
+The Adapters a command carries from - excludes applied, handpicked paths added
+(ADR-0008) - are passed down to every one of them, never swapped into a global.
 """
 
 from __future__ import annotations
@@ -47,17 +35,13 @@ import dataclasses
 import contextlib
 import json
 import pathlib
-import shutil
-import tempfile
 import time
 from datetime import datetime, timezone
 
 from . import entries
-from . import manifest as mf
-from . import (archive, capture, choosing, config, crypto, destinations,
+from . import (archive, choosing, config, crypto, destinations,
                discovery, fs, history_legs, keyring, lock, prompting, rekey,
-               setup_mark, state)
-from .history import rel_to_home as _rel_to_home
+               setup, setup_legs, state)
 from .adapters import ADAPTERS
 from .model import (CATEGORIES, HISTORY, SETUP_CATEGORIES, Config, apply_excludes,
                     machine_name_refusal)
@@ -77,20 +61,9 @@ from .text import counted as _n, printable
 # Looking unused is the normal state of this band. A name may go only when
 # neither a body below calls it nor a caller says sync.X, which is a question
 # about the whole tree and not one this file can answer about itself.
-from .authentication import (_index_setup_entry,  # noqa: F401
-                             setup_freshness)
 from .pairing import (LOCATOR_CHARS, PAIR_ALPHABET,  # noqa: F401
                       PAIRING_TTL_SECONDS, SECRET_CHARS, new_pairing_code,
                       parse_pairing_code, _pairing_payload)
-from .setup_in import (_declared_paths, _restore_setup_item,  # noqa: F401
-                       _setup_target, _setup_writes)
-from .setup_out import (_canon_home, _home_forms,  # noqa: F401
-                        _neutralise_staged_setup,
-                        _push_partial_setup)
-from .stored_setup import (_choose_setup_source,  # noqa: F401
-                           _index_setup_names, _machine_name_refusal,
-                           _no_setup_source_note, _setup_catalogue,
-                           _vouched_machines)
 
 
 # --- shared helpers ----------------------------------------------------------
@@ -141,18 +114,6 @@ def _subset(value, known, label):
             f"unknown {label}: {', '.join(sorted(unknown))}\n"
             f"known {label}s: {', '.join(known)}")
     return None if all_ok and "all" in chosen else chosen
-
-
-@contextlib.contextmanager
-def _swapped_registry(effective: dict):
-    saved = dict(ADAPTERS)
-    ADAPTERS.clear()
-    ADAPTERS.update(effective)
-    try:
-        yield
-    finally:
-        ADAPTERS.clear()
-        ADAPTERS.update(saved)
 
 
 def _effective_adapters(cfg: Config, home) -> dict:
@@ -640,26 +601,6 @@ def _join(args, home) -> int:
 # --- push --------------------------------------------------------------------
 
 
-def _captured_state_reads(effective: dict, want_agents, categories,
-                          home) -> list:
-    """(item src, path it reads, why) for every path this push's Setup half
-    would read that a Setup must not carry. Empty means there is no such path.
-
-    Run BEFORE the capture engine rather than over the manifest it produces,
-    so that on a hit the key is never copied anywhere at all - not into the
-    staging tree a refusal leaves behind for inspection, and certainly not
-    into the Archive.
-
-    The engine's own function, asked over the registry this push captures
-    from, rather than a second walk written to the same rule. Two spellings of
-    one rule is how the capture leg and the push leg came to disagree about
-    what ~/.carryon is in the first place, and a rule with one implementation
-    cannot drift however many legs consult it.
-    """
-    with _swapped_registry(effective):
-        return capture.state_reads(want_agents, categories, home)
-
-
 def push(args, home) -> int:
     # The lock is taken inside, once the push knows it will write: a dry
     # run writes nothing and should not wait on anyone (lock.py).
@@ -717,110 +658,37 @@ def _push(args, home, held) -> int:
             print(f"warning: {note}\n--apply will refuse until that is "
                   "sorted out.\n")
 
-    # Setup half: the fail-closed capture engine (ADR-0001), behind one gate
-    # the engine cannot apply for itself - what it may read at all. Staged
-    # under ~/.carryon, a directory carryon answers for, and removed once
-    # the Setup is sealed or the push ends.
-    setup_code = 0
-    setup_pushed = False
-    # Filled by the capture with the digest the Setup mark records
-    # (ADR-0015); empty when no capture ran.
-    setup_seen = {}
-    setup_withheld = setup_near = 0
-    setup_undecodable = []
-    setup_capture = None
-    # One value this push writes into the Setup's tag and into the encrypted
-    # Index entry beside it, so a pull can tell the tree this push meant from
-    # every earlier tree whose tag also verifies (crypto.new_stamp).
+    # Setup half: collected in memory, fail-closed (ADR-0001), sealed whole or merged onto
+    # the stored one. One value goes into the sealed Setup and into the Index entry beside it,
+    # so a pull can tell the tree this push meant from every earlier one (crypto.new_stamp).
     setup_stamp = crypto.new_stamp()
-    state_reads = (_captured_state_reads(effective, want_agents,
-                                         setup_categories, home)
-                   if setup_categories else [])
-    if state_reads:
-        # Before the capture engine runs, so nothing is copied even locally.
-        # ADR-0008's rule is about what a capture may READ, so sealing the
-        # Setup (ADR-0014) does not answer it: a key carried into the Archive
-        # is sealed under ITSELF, which every machine paired here can open.
-        # Named in the report below.
-        setup_code = 2 if apply else 1
-    staging_root = why_staging = None
-    if setup_categories and not state_reads:
-        # The one place a Setup is materialised in the clear, and the
-        # directory it goes in is one carryon makes under its own state -
-        # so it is answered for the way every other component under there
-        # now is (fs.state_write_path). A link at that name published
-        # the whole Setup into the tree it pointed at, and a plain file at
-        # it was a FileExistsError out of push with no report at all.
-        staged = fs.state_write_path(home, "staging", directory=True)
-        staging_root, why_staging = ((None, staged.why) if isinstance(staged, fs.Refused)
-                                     else (staged, None))
-    if why_staging is not None:
-        # A Setup is captured in the clear before it is published, so the
-        # directory it is staged in has to be carryon's own. Named in the
-        # report below; the History half is unaffected.
-        setup_code = 2 if apply else 1
-    elif staging_root is not None:
-        staging = pathlib.Path(tempfile.mkdtemp(prefix="setup-",
-                                                dir=str(staging_root)))
-        try:
-            # The capture engine prints nothing: the state check it would
-            # make is the one asked just above, and the report below words
-            # its findings for a sealed Setup (ADR-0016).
-            with _swapped_registry(effective):
-                setup_capture, manifest = capture.collect(
-                    staging, not apply, want_agents, setup_categories, home,
-                    digest_into=setup_seen)
-            if apply:
-                manifest, setup_withheld, setup_near, setup_undecodable = \
-                    _neutralise_staged_setup(staging, manifest, home)
-                if (setup_categories == set(SETUP_CATEGORIES)
-                        and want_agents is None):
-                    # The stamp goes INTO staging before the pack, so the tree
-                    # and the value that says which tree it is are sealed
-                    # together in one object (ADR-0014).
-                    (staging / archive.SETUP_STAMP_NAME).write_bytes(
-                        archive.stamp_bytes(now, setup_stamp))
-                    archive.put_setup(dest, master, machine, staging)
-                else:
-                    # A partial Setup overlays rather than mirrors, so the
-                    # items not selected this time survive in the Archive -
-                    # and a withheld file has to be deleted by name, since
-                    # the mirror that would have swept it does not run.
-                    _push_partial_setup(
-                        dest, master, machine, staging, manifest,
-                        setup_categories, setup_undecodable,
-                        _index_setup_entry(index, machine), now,
-                        setup_stamp)
-                setup_pushed = True
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+    leg = history_legs.Leg(dest, master, index, home, apply)
+    choice = setup.Choice(effective, frozenset(setup_categories),
+                          None if want_agents is None else frozenset(want_agents),
+                          verbose=verbose, in_sync=bool(getattr(args, "in_sync", False)))
+    setup_pushed = setup_legs.push(leg, choice, machine, (now, setup_stamp))
 
     # History half: incremental per Session against the Index (ADR-0003).
     pushed = found = None
     if do_history:
         found = discovery.discover(home, [a for key, a in effective.items()
                                           if not want_agents or key in want_agents])
-        pushed = history_legs.push(
-            history_legs.Leg(dest, master, index, home, apply), found, known_bases,
-            machine, now)
+        pushed = history_legs.push(leg, found, known_bases, machine, now)
     index_changed = bool(pushed and pushed.changed)
-    if apply and setup_pushed:
-        # The seal already says a key holder wrote this Setup (ADR-0014).
-        # What the Index has to carry is the question no seal answers: WHICH
-        # of the Setups that open is the current one.
+    if setup_pushed.pushed:
+        # The seal already says a key holder wrote this Setup (ADR-0014). What the Index has
+        # to carry is the question no seal answers: WHICH of the Setups that open is current.
         index.setups[machine] = entries.SetupEntry(now, setup_stamp)
         index_changed = True
     if apply and index_changed:
         archive.save_index(dest, master, index)
         st.see(index.revision)
-    if apply and setup_pushed:
-        # After the Index is sealed, so the mark never names a stamp the
-        # Index does not. A partial Setup sealed a new stamp over part of
-        # the stored one, so no digest of this machine's whole Setup
-        # describes it, and the mark goes rather than lies (ADR-0015).
-        st.setup_mark = setup_mark.settled(
-            setup_stamp, setup_seen.get("digest")
-            if setup_mark.whole(setup_categories, want_agents) else None)
+    if setup_pushed.pushed:
+        # After the Index is sealed, so the mark never names a stamp the Index does not. A
+        # partial Setup has no digest of this machine's whole Setup, and the mark goes rather
+        # than lies (ADR-0015).
+        st.setup_mark = (None if setup_pushed.digest is None
+                         else state.SetupMark(setup_stamp, setup_pushed.digest))
     if apply:
         # After the Index is sealed, so a Base never records an agreement
         # with a stored tree the Index does not name. A push replaces the
@@ -831,20 +699,8 @@ def _push(args, home, held) -> int:
     # summary of what a user acts on, with the detail behind --verbose
     # (ADR-0016).
     verb = "pushed" if apply else "to push"
-    if not setup_categories:
-        # The same line pull prints for the same skip: a leg that merely
-        # vanishes reads as a push that quietly carried the Setup. Inside a
-        # sync it is said once, for both halves, as what sync does.
-        print(SETUP_NOT_SYNCED if getattr(args, "in_sync", False)
-              else SETUP_NOT_CHOSEN)
-    elif state_reads:
-        capture.print_refusal(state_reads, "pushed")
-    elif why_staging is not None:
-        print(f"Setup: not pushed - carryon can't stage it: "
-              f"{printable(why_staging)}")
-    elif setup_capture is not None:
-        _print_setup_summary(verb, setup_capture, manifest, setup_undecodable,
-                             setup_withheld, setup_near, verbose)
+    for line in setup_pushed.lines:
+        print(line)
     if pushed is not None and found is not None:
         for line in (history_legs.push_lines(pushed, verb, verbose=verbose)
                      + history_legs.found_lines(found, verbose=verbose)):
@@ -860,11 +716,7 @@ def _push(args, home, held) -> int:
                   f"{printable(refusal.why)}")
     if not apply:
         print("\nDry run - add --apply to push")
-    return setup_code
-
-
-SETUP_NOT_CHOSEN = "Setup: skipped - no Setup category was chosen"
-SETUP_NOT_SYNCED = "Setup: not synced - `carryon push` and `pull` carry it"
+    return setup_pushed.code
 
 
 def _print_named(header: str, items: list, noun: str, plural: str = None,
@@ -874,33 +726,6 @@ def _print_named(header: str, items: list, noun: str, plural: str = None,
         print(header.format(n=_n(len(items), noun, plural)))
         for item in items:
             print(indent + item)
-
-
-def _print_setup_summary(verb, cap, manifest, undecodable, withheld, near,
-                         verbose) -> None:
-    """The Setup half of push's report: capture's summary, plus the binary
-    files a sealed Setup leaves out and, under --verbose, the re-keying
-    counts."""
-    undecodable = [capture.home_path_of(rel, manifest) for rel in undecodable]
-    extra = []
-    if len(undecodable) == 1:
-        extra.append(f"  not carried: 1 binary file "
-                     f"({printable(undecodable[0])}) - a Setup carries text "
-                     "files only")
-    elif undecodable:
-        extra.append(f"  not carried: {len(undecodable)} binary files - a "
-                     "Setup carries text files only:")
-        extra += [f"    {printable(rel)}" for rel in undecodable]
-    capture.print_summary(f"{verb}, encrypted", cap, manifest,
-                          "carried encrypted", verbose, extra)
-    if verbose and withheld:
-        # A MANIFEST path that names a directory on this machine; RESTORE.md
-        # says so where it was (ADR-0006).
-        print(f"  {_n(withheld, 'manifest path')} left out - "
-              "they name a folder on this machine")
-    if verbose and near:
-        print(f"  {_n(near, 'path')} matched this home folder only when "
-              "ignoring case, left as written")
 
 
 # --- pull --------------------------------------------------------------------
@@ -969,27 +794,6 @@ def _backup_root(home) -> pathlib.Path:
     """
     return (pathlib.Path(home) / ".carryon" / "backups"
             / f"{_utc_now()}-{crypto.new_stamp()}")
-
-
-def _settle_pulled_setup(home, st, effective, staging, stamp, whole,
-                         short) -> None:
-    """The Setup mark a pull leaves, after every write, so the digest is of
-    this machine's Setup as the pull left it and the stamp is the Index's
-    for the Setup it laid down (ADR-0015). Part of a Setup leaves no mark.
-    A Setup that did not land whole, or a machine holding Setup files the
-    laid-down one never had, keeps the stamp with a digest that matches
-    nothing: this machine has seen that Setup and does not hold it, which is
-    what a push would publish."""
-    if not whole:
-        st.setup_mark = None
-        return
-    digest, paths = setup_mark.capture_here(home, effective)
-    if digest is not None:
-        stored = {p.relative_to(staging).as_posix()
-                  for p in staging.rglob("*") if p.is_file()}
-        if short or set(paths) - stored:
-            digest = setup_mark.UNSETTLED
-    st.setup_mark = setup_mark.settled(stamp, digest)
 
 
 def pull(args, home) -> int:
@@ -1063,10 +867,11 @@ def _pull(args, home, held) -> int:
         if (do_history if refusal.catalogue in ("sessions", "projects")
             else bool(setup_categories))]
     found = pulled = None
+    leg = history_legs.Leg(dest, master, index, home, apply)
     if do_history:
         found = discovery.discover(home, list(effective.values()))
         pulled = history_legs.pull(
-            history_legs.Leg(dest, master, index, home, apply),
+            leg,
             history_legs.Pulling(found, effective, known_bases, backup_root,
                                  tuple(maps)))
         for line in pulled.lines:
@@ -1080,256 +885,16 @@ def _pull(args, home, held) -> int:
             if members:
                 st.filed.setdefault(cwd, {}).update(members)
 
-    # Setup half: replace wholesale after a backup (ADR-0002), deferring to
-    # whatever already owns a path (ADR-0007).
-    setup_written = 0
-    # The Setup half's lines, printed after the History's in the summary.
-    setup_lines = []
-    # Whether the Setup half was refused AS A WHOLE - carryon was offered a
-    # stored Setup and would not use the one it chose. It is what this pull's
-    # exit status is built from, and it is deliberately narrower than any
-    # one item not restored: a path deferred to whatever owns it, or one item
-    # inside a Setup that was accepted, is what ADR-0002 and ADR-0007 both
-    # call the right answer rather than a failure. A status that fired on
-    # those is one a script learns to ignore.
-    setup_denied = False
-    if not setup_categories:
-        # R6 / ADR-0012: no Setup category was chosen, so the whole leg is
-        # skipped - the stored catalogue is never read, no backup is taken,
-        # nothing is restored - and one line says so, because a leg that
-        # merely vanishes reads as a restore quietly short its Setup. The
-        # else below IS the leg, whole: nothing of it leaks past this if,
-        # so no name bound in there can be reached for on the skip path.
-        # Inside a sync the push half names the skip, once, for both.
-        if not getattr(args, "in_sync", False):
-            setup_lines.append(SETUP_NOT_CHOSEN)
-    else:
-        setups, unusable, setups_unreachable = {}, [], None
-        try:
-            setups, unusable = _setup_catalogue(dest, index)
-        except SystemExit as exc:
-            # The catalogue is read from the Destination, and a transport
-            # that syncs on the READ path answers a dead or hostile remote
-            # with SystemExit (GitDestination's _git_or_die) - here, AFTER
-            # the Session loop has written to $HOME. Same rule as everything
-            # else on this layer (ADR-0009): a Destination failure once work
-            # has landed is reported and skipped, never a raise that eats
-            # the report.
-            setups_unreachable = str(exc)
-        index_names = _index_setup_names(index)
-        index_absent = index.absent
-        source, ignored = _choose_setup_source(setups)
-        if setups_unreachable is not None:
-            source = None
-            setup_denied = True
-            setup_lines.append(
-                "Setup: not restored - the Destination failed while it was "
-                f"being read: {printable(setups_unreachable)}. Pull again "
-                "once it is "
-                "reachable.")
-        elif rolled_back is not None:
-            # A rollback only WARNED, and the Setup half of a pull is
-            # executable content. Replay a superseded Index and its sealed
-            # Setup together and every check downstream agrees - the seal
-            # opens, the stamp matches the Index, the tree matches the
-            # manifest - so a hook the user removed between two pushes comes
-            # back at exit 0. Nothing in the Archive can tell that from the
-            # current state; the one party that can is this machine's own
-            # high-water mark, and a printed line is not an answer to code.
-            #
-            # The History half above is deliberately not refused with it. A
-            # History is an accumulation (ADR-0002): a stale catalogue hides
-            # Sessions and lays down no wrong answer, and refusing there
-            # would strand a user whose Destination really did lose a write.
-            # A Setup is a replacement, and a replacement out of a catalogue
-            # this machine has already seen past is a rollback of whatever
-            # the last push tightened.
-            source = None
-            # Only if there was one to refuse. A rollback is a fact about the
-            # Index, and an Archive whose Setup half is empty had nothing for
-            # this branch to withhold - saying otherwise would fail a pull
-            # over a Setup that does not exist, which is the "cries wolf"
-            # objection _seen_revision already records against the rollback
-            # signal itself.
-            setup_denied = bool(setups)
-            setup_lines.append(
-                "Setup: not restored - the Archive's Index has been rolled "
-                "back. Restore the newer Index, or, if the rollback was "
-                "deliberate, remove this Destination's entry from "
-                f"{st.path}.")
-        elif not setups:
-            # Three cases reach here and they do not give the same answer.
-            # The sentence told two of them apart already while the exit
-            # status told none of them apart, so all three exited 0.
-            #
-            # An Archive with nothing under setups/ and no record of one is a
-            # pull that did all it was asked - ADR-0002 puts a Setup-less
-            # Archive squarely inside normal, and a status that fired on it
-            # would be one users learn to ignore.
-            #
-            # Every key under setups/ refused is a Setup carryon was offered
-            # and would not use, which is the sentence `setup_denied` exists
-            # for and the same fact the summary reports as 'refused and not
-            # written'. ADR-0014 made it ordinary rather than exotic: a
-            # pre-sealing Archive is a directory per machine and every one of
-            # them is refused, so this is now what a whole Archive from
-            # before the change looks like.
-            #
-            # And the Index recording Setup pushes for machines the Archive
-            # holds nothing for is the deletion `index_names` was added to
-            # _choose_setup_source to catch - the same downgrade, arriving by
-            # a shorter route. Deleting the object without planting anything
-            # beside it leaves `setups` empty, so that reasoning never ran
-            # and the Setup half of a pull could be denied outright at exit 0
-            # by anyone with write access to the Destination. A key holder's
-            # record of a Setup is a statement the Destination cannot author
-            # (ADR-0009), and an Archive contradicting it is the Archive's
-            # problem to report, not carryon's to pass over in silence.
-            setup_denied = bool(unusable or index_names)
-            if unusable:
-                setup_lines.append(
-                    "Setup: nothing under setups/ that carryon can use")
-            elif index_names:
-                # The Index is sealed, so a master key holder wrote that
-                # record and the Destination is missing what it was given.
-                missing = ", ".join(printable(m) for m in index_names)
-                setup_lines.append(
-                    "Setup: not restored - the Index records Setup pushes "
-                    f"for {missing}, but the Archive holds none of them. Push "
-                    "the Setup again from a machine with the master key.")
-            else:
-                setup_lines.append("Setup: none in the Archive")
-        elif source is None:
-            # The Archive holds Setups and carryon will use none of them - a
-            # vouched tree deleted and an unvouched one left under another
-            # name is the shape that gets here. Nothing was restored and
-            # something was offered, which is the same fact as a refusal
-            # further down.
-            setup_denied = True
-            setup_lines.append(
-                _no_setup_source_note(setups, index_names, index_absent))
-        # Lines naming what did not land, printed under the Setup line.
-        setup_notes = []
-        # Printed whichever branch ran, and before the restore: a directory under
-        # setups/ that carryon cannot treat as a machine at all is the user's to
-        # sort out at the Destination, and dropping it silently hides the fact
-        # that the Archive holds something carryon would not touch.
-        for name, why in unusable:
-            # printable, because the names that get here are the ones with
-            # something unprintable or unexpected in them.
-            setup_notes.append(
-                f"  refused: a stored Setup named '{printable(name)}': "
-                f"{printable(why)}")
-        if source is not None:
-            for other in ignored:
-                setup_notes.append(
-                    f"  ignored: a stored Setup named '{printable(other)}' - "
-                    "no master key holder pushed it")
-            with tempfile.TemporaryDirectory(prefix="carryon-setup-") as staging_s:
-                staging = pathlib.Path(staging_s)
-                manifest = why = refusal = None
-                try:
-                    archive.get_setup(dest, master, source, staging)
-                except archive.ObjectRefused as exc:
-                    why = str(exc)
-                else:
-                    # Freshness runs on the materialised tree, before a byte
-                    # moves towards $HOME - the staging dir is carryon's own and
-                    # is discarded with the refusal. Authorship needed no check
-                    # here: get_setup above unsealed it (ADR-0014).
-                    refusal = setup_freshness(staging, source,
-                                              setups[source])
-                    if refusal is None:
-                        manifest = mf.read(staging)
-                        if isinstance(manifest, str):
-                            manifest, why = None, f"the stored Setup's {manifest}"
-                if refusal is not None:
-                    setup_denied = True
-                    setup_lines.append(f"Setup: not restored - {refusal[0]}")
-                    setup_lines += [f"  {line}" for line in refusal[1:]]
-                elif why is not None:
-                    # An object the Archive would not serve, or a stored MANIFEST
-                    # that will not parse: the Setup carryon chose did not land,
-                    # which is the same answer to the same question as the
-                    # authentication refusal above.
-                    setup_denied = True
-                    setup_lines.append(
-                        f"Setup: not restored - {printable(why)}")
-                else:
-                    # None when no flag was given, so the default is the pre-flag
-                    # behaviour byte for byte; a chosen set restores only the
-                    # stored items captured under it (R6, ADR-0012).
-                    writes, refused = _setup_writes(
-                        manifest, staging, home, _declared_paths(effective),
-                        categories=(None if want_categories is None
-                                    else setup_categories))
-                    for label, reason in refused:
-                        setup_notes.append(
-                            f"  not restored: {printable(label)}: "
-                            f"{printable(reason)}")
-                    do, skip = fs.plan(writes, home, force=force)
-                    # backup_root is minted once at the top of this pull, so
-                    # every file this run replaces is recoverable from one
-                    # place (ADR-0002), and named through a helper so the same
-                    # run never writes into a directory an earlier run made.
-                    state_ids = config.state_identities(home)
-                    prefix = archive.setup_prefix(source)
-                    # Whether this Setup landed whole, for the mark below:
-                    # anything refused or left to its owner did not.
-                    leg_short = bool(refused) or bool(skip)
-                    # Whether this Setup backed anything up: backup_root is
-                    # shared with the memory leg, so its existing says
-                    # nothing about the Setup.
-                    setup_backed_up = False
-                    for target, source_path in do:
-                        rel = _rel_to_home(target, home)
-                        packed_rel = source_path.relative_to(staging).as_posix()
-                        # Both sides, always: a write reading from somewhere other
-                        # than this machine's stored Setup is only visible in the
-                        # dry run if the dry run says where it reads from.
-                        say(f"  write    ~/{printable(rel)}  <- "
-                            f"{printable(prefix)}/{printable(packed_rel)}")
-                        if not apply:
-                            continue
-                        stats, is_utf8, reason = _restore_setup_item(
-                            target, source_path, backup_root / rel, home, maps,
-                            state_ids, force=force)
-                        if reason is not None:
-                            leg_short = True
-                            setup_notes.append(
-                                f"  not restored: ~/{printable(rel)}: "
-                                f"{printable(reason)}")
-                            continue
-                        setup_written += 1
-                        backup = backup_root / rel
-                        setup_backed_up |= (backup.exists()
-                                            or backup.is_symlink())
-                    for target, source_path, owner in skip:
-                        setup_notes.append(
-                            f"  skipped: "
-                            f"~/{printable(_rel_to_home(target, home))} - "
-                            f"{printable(str(owner))} holds it (--force "
-                            "writes through)")
-                    if setup_backed_up:
-                        setup_notes.append(
-                            "  files it replaced are backed up under "
-                            f"{printable(str(backup_root))}")
-                    count = setup_written if apply else len(do)
-                    setup_lines.append(
-                        f"Setup: {'restored' if apply else 'to restore'} "
-                        f"from machine '{printable(source)}' (pushed "
-                        f"{printable(setups[source].pushed_at)}): "
-                        f"{_n(count, 'file')} "
-                        f"{'written' if apply else 'to write'}")
-                    if apply:
-                        _settle_pulled_setup(
-                            home, st, effective, staging,
-                            setups[source].stamp,
-                            setup_mark.whole(setup_categories), leg_short)
-        setup_lines += setup_notes
-
-    # The summary: what a user acts on, with the per-item lines above it
-    # only under --verbose (ADR-0016).
+    # Setup half: the one the Index vouches for, restored item by item after a backup
+    # (ADR-0002), deferring to whatever already owns a path (ADR-0007).
+    choice = setup.Choice(effective, frozenset(setup_categories),
+                          in_sync=bool(getattr(args, "in_sync", False)), verbose=verbose)
+    setup_pulled = setup_legs.pull(
+        leg, setup_legs.Pulling(choice, None if rolled_back is None else str(st.path),
+                                tuple(maps), force, backup_root))
+    if setup_pulled.restored:
+        st.setup_mark = setup_pulled.mark
+    setup_lines, setup_denied = setup_pulled.lines, setup_pulled.denied
     verb = "pulled" if apply else "to pull"
     for line in setup_lines:
         print(line)

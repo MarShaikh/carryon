@@ -32,7 +32,6 @@ folded. Every home here is synthetic; the "master.key" is invented bytes.
 
 import dataclasses
 import io
-import json
 import pathlib
 import sys
 import tarfile
@@ -41,7 +40,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import capture, config, history, rekey, sync  # noqa: E402
+from carryon import config, fs, history, rekey, sync  # noqa: E402
+from carryon import stored_setup as ss  # noqa: E402
 from carryon.model import Config, CONFIG  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     GOOD_COMMAND, GOOD_SETTINGS, SETUP_CATEGORIES, archive_plaintext_containing,
@@ -282,10 +282,9 @@ def test_restore_refuses_a_declared_src_that_resolves_into_carryon_state(
     # false; it precedes the declared check by design.
     declared = ({"vault/master.key"}, set())
 
-    target, why = sync._setup_target("vault/master.key", paired.home_b,
-                                     declared)
-    assert target is None, "a declared src resolving into ~/.carryon was allowed"
-    assert why is not None
+    target = ss._target("vault/master.key", paired.home_b, declared)
+    assert isinstance(target, fs.Refused), \
+        "a declared src resolving into ~/.carryon was allowed"
 
 
 def test_restore_symlink_into_carryon_state_leaves_the_key_untouched(
@@ -493,7 +492,7 @@ def test_both_legs_consult_the_one_shared_rule(tmp_path, paired):
     """The drift that made the weaker spelling reachable was two spellings of
     one rule. Pin it: the capture leg and the restore leg refuse the SAME
     symlink-resolving path, and do so through config.lands_in_state."""
-    assert sync.config.lands_in_state is config.lands_in_state
+    assert ss.config.lands_in_state is config.lands_in_state
 
     home = build_home(tmp_path)
     plant_state(home)
@@ -506,9 +505,8 @@ def test_both_legs_consult_the_one_shared_rule(tmp_path, paired):
         config.user_adapter(cfg, home=home)
 
     # restore leg, same shape, same home
-    target, why = sync._setup_target("vault/master.key", home,
-                                     ({"vault/master.key"}, set()))
-    assert target is None and why is not None
+    assert isinstance(ss._target("vault/master.key", home, ({"vault/master.key"}, set())),
+                      fs.Refused)
 
 
 def test_lands_in_state_folds_case_and_follows_links(tmp_path):

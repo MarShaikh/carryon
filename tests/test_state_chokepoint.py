@@ -66,6 +66,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, config, discovery, history, keyring, rekey, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
     archive_plaintext_containing, build_home_a, files_containing, link_home,
     ns)
@@ -157,11 +158,7 @@ class Outcome(types.SimpleNamespace):
 def _capture_outcome(home, out, named, effective=None):
     """`capture.run` over the raw registry, or over the effective one a
     handpicked path needs (ADR-0008), and everything it wrote."""
-    if effective is None:
-        code, _ = capture.run(out=out, dry=False, home=home)
-    else:
-        with sync._swapped_registry(effective):
-            code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home, adapters=effective)
     carried = [p.read_bytes() for p in sorted(out.rglob("*"))
                if p.is_file() and not p.is_symlink()]
     return Outcome(carried=carried, named=named, code=code)
@@ -304,17 +301,18 @@ def leg_capture_archive(tmp_path):
     os.link(key, out / "notes.md")
     archive_path = tmp_path / "setup.tar.gz"
 
-    code, _ = capture.run(out=out, dry=False, home=home,
-                          archive=archive_path)
+    code, _ = capturing.run(out=out, dry=False, home=home, archive=archive_path)
     # The archive alone: the plant is IN the output directory, so reading that
     # directory back would find the key under the name the test put it there
-    # under. What leaves the machine is the tar.
+    # under. What leaves the machine is the tar, packed from the capture itself
+    # rather than from --out, so the plant is never read and there is nothing
+    # to name: the closing line is what the report says of the archive.
     carried = []
     if archive_path.is_file():
         carried.append(archive_path.read_bytes())
         with gzip.open(str(archive_path), "rb") as handle:
             carried.append(handle.read())
-    return Outcome(carried=carried, named="notes.md", code=code)
+    return Outcome(carried=carried, named="setup.tar.gz", code=code)
 
 
 LEGS = {
@@ -412,7 +410,7 @@ def test_an_ordinary_setup_capture_is_unaffected(tmp_path, capsys):
     plant_state(home)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert code == 0, report
@@ -846,29 +844,6 @@ ALLOWED_READS = {
         "there was a pull that hung for ever", ("open",)),
     ("discovery.py", "recorded_cwd"): (
         "a Transcript already past the gate, read for its cwd", ("open",)),
-    ("setup_out.py", "_neutralise_staged_setup"): (
-        "carryon's own staging tree, already captured through the gate",
-        ("read_bytes",)),
-    ("manifest.py", "read"): (
-        "MANIFEST.json out of a Setup that has already unsealed into "
-        "carryon's own staging", ("read_bytes",)),
-    ("authentication.py", "stamped_or_none"): (
-        "SETUP.stamp out of a Setup that has already unsealed, so these bytes "
-        "were a master key holder's before this function saw them (ADR-0014)",
-        ("read_bytes",)),
-    ("setup_in.py", "_restore_setup_item"): (
-        "the staged Setup being written out, an Archive's bytes on their way "
-        "IN", ("read_bytes",)),
-    ("archive.py", "put_setup"): (
-        "a Setup tree carryon staged, on its way to a Destination as one "
-        "sealed object (ADR-0014)", ("read_bytes",)),
-    ("setup_out.py", "_push_partial_setup"): (
-        "the merged overlay tree, which is a TemporaryDirectory this call "
-        "made: the stored MANIFEST read back out of it to merge onto, and the "
-        "copy of this push's slice over the top. Both sides are carryon's "
-        "own - the stored half came out of a sealed object under the master "
-        "key, the staged half through the capture gate",
-        ("shutil.copyfile",)),
     ("tars.py", "tree_hash"): ("a Setup tree carryon staged",
                                ("read_bytes",)),
     ("destinations/directory.py", "read"): (
@@ -940,35 +915,12 @@ ALLOWED_WRITES = {
         "Destination.write, the Archive chokepoint - a Setup is one sealed "
         "object now, so it goes out the same door a Session does (ADR-0014) "
         "rather than through the tree walk", ("write",)),
-    ("tars.py", "unpack_into"): (
-        "a directory the CALLER just made and owns: a TemporaryDirectory in "
-        "_push_partial_setup, carryon's own staging root in sync.pull, both "
-        "answered for before this is called. What this function answers for "
-        "itself is the other half of the question - that no member of an "
-        "untrusted tar lands outside that directory, asked lexically by "
-        "tar_members and again against the resolved path here, because a "
-        "symlinked directory already standing inside the destination turns a "
-        "well-shaped member name into a write somewhere else",
-        ("write_bytes",)),
     ("archive.py", "put_pairing"): (
         "Destination.write, the Archive chokepoint", ("write",)),
     ("archive.py", "reachable"): (
         "Destination.write, the Archive chokepoint - the reachability "
         "probe's random bytes under a random name (ADR-0011), read back and "
         "deleted by the same function", ("write",)),
-    ("setup_out.py", "_neutralise_staged_setup"): (
-        "carryon's own staging tree, under a staging root config."
-        "state_write_path answered for", ("write_bytes", "write_bytes",
-                                          "write_text")),
-    ("setup_out.py", "_push_partial_setup"): (
-        "the merged overlay tree, a TemporaryDirectory this call made: this "
-        "push's slice copied over the stored one, then the merged MANIFEST, "
-        "RESTORE.md and SETUP.stamp regenerated over it. Since ADR-0014 an "
-        "overlay is something carryon composes locally and seals, rather than "
-        "something the Destination did for it by accepting writes for some "
-        "keys and not others", ("shutil.copyfile", "write_bytes",
-                                "write_bytes", "write_text")),
-    ("sync.py", "_push"): ("carryon's own staging tree", ("write_bytes",)),
     ("crypto.py", "_run_bytes"): ("a TemporaryDirectory this call made",
                                   ("write_bytes",)),
 }
@@ -1025,20 +977,6 @@ ALLOWED_REMOVALS = {
     ("keyring.py", "forget_master"): (
         "the fallback master key, which is the whole of what that command "
         "was asked to do", ("unlink",)),
-    ("setup_out.py", "_neutralise_staged_setup"): (
-        "a file withheld from the staging tree so a full push clears one an "
-        "earlier version published - carryon's own tree, on the push leg",
-        ("unlink",)),
-    ("setup_out.py", "_push_partial_setup"): (
-        "the same withholding one function over, and the reason it has to be "
-        "a deletion here: a full push replaces the whole sealed object, so "
-        "removing a file from the staging tree is enough, while a partial "
-        "push merges onto the stored tree and the withheld copy would survive "
-        "underneath - with the source machine's home inside it - while the "
-        "report said it had gone. The tree is a TemporaryDirectory this call "
-        "made, and nothing under $HOME is reachable from it", ("unlink",)),
-    ("sync.py", "_push"): ("carryon's own staging tree, swept after a clean "
-                           "push", ("shutil.rmtree",)),
     ("resolve.py", "run"): (
         "the Archive's copy a pull filed under ~/.carryon/conflicts/, removed "
         "only once the user has named its path and said they merged it "

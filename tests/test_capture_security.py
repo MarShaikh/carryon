@@ -37,6 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config  # noqa: E402
 from carryon.model import Config  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.hostile_archive import build_home_a, files_containing  # noqa: E402
 
 # Invented: stands in for the fallback key ~/.carryon/master.key holds.
@@ -79,7 +80,7 @@ def test_capture_refuses_a_link_into_state_inside_a_declared_tree(tmp_path,
     (home / ".claude" / "commands" / "notes.md").symlink_to(key)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
     report = capsys.readouterr().out
 
     assert not key_bytes_under(out), \
@@ -103,7 +104,7 @@ def test_capture_refuses_when_the_declared_item_itself_resolves_into_state(
     settings.symlink_to(key)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=False, home=home)
+    code, _ = capturing.run(out=out, dry=False, home=home)
 
     assert not key_bytes_under(out)
     assert code != 0
@@ -119,7 +120,7 @@ def test_capture_dry_run_refuses_rather_than_promising_a_clean_setup(tmp_path,
     (home / ".claude" / "commands" / "notes.md").symlink_to(key)
     out = tmp_path / "setup"
 
-    code, _ = capture.run(out=out, dry=True, home=home)
+    code, _ = capturing.run(out=out, dry=True, home=home)
     report = capsys.readouterr().out
 
     assert code != 0

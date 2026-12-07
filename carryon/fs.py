@@ -10,13 +10,14 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, TypeVar
 
 from .model import is_object
 from .text import printable
 
 # owned: refuse links and hard links; force: write through them; new: O_EXCL
 Policy: TypeAlias = Literal["owned", "force", "new"]
+T = TypeVar("T")
 Kind: TypeAlias = Literal["absent", "dir", "file", "other"]
 
 HARD_LINK_OWNER = "another name for the same file (a hard link)"
@@ -107,8 +108,8 @@ def refusal(owner: str) -> str:
 
 
 def plan(
-    writes: list[tuple[Path, Path]], home: Path, *, force: bool
-) -> tuple[list[tuple[Path, Path]], list[tuple[Path, Path, str]]]:
+    writes: list[tuple[Path, T]], home: Path, *, force: bool
+) -> tuple[list[tuple[Path, T]], list[tuple[Path, T, str]]]:
     """Split (target, source) writes into those to do and those something else holds."""
     held = [(t, s, held_by(t, home)) for t, s in writes]
     skip = [(t, s, owner) for t, s, owner in held if owner is not None and not force]

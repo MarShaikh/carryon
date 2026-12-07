@@ -486,32 +486,6 @@ def test_a_directory_swapped_mid_read_cannot_redirect_it(tmp_path):
             os.rename(swapped, real)
 
 
-# --- a staged symlink must not be published ----------------------------------
-
-
-def test_put_setup_does_not_publish_through_a_staged_symlink(tmp_path):
-    """`is_file()` follows a link, so a staged one would publish its target's
-    bytes - past the home-path neutralisation that deliberately leaves links
-    alone (ADR-0006). Measured inside the seal: the link's target must not be
-    a member of the tar, which a listing of one object cannot say.
-    """
-    dest = DirectoryDestination(tmp_path / "archive")
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    (staging / "settings.json").write_bytes(HONEST)
-    os.symlink(secret_file(tmp_path), staging / "CLAUDE.md")
-
-    archive.put_setup(dest, MASTER, "mac", staging)
-
-    assert dest.list("carryon/setups/") == ["carryon/setups/mac.tar.enc"]
-    opened = tmp_path / "opened"
-    archive.get_setup(dest, MASTER, "mac", opened)
-    assert [str(p.relative_to(opened)) for p in sorted(opened.rglob("*"))
-            if p.is_file()] == ["settings.json"], \
-        "a staged symlink published its target's bytes into the Setup"
-    assert SECRET not in dest.read("carryon/setups/mac.tar.enc")
-
-
 # --- git gets the same rules --------------------------------------------------
 
 

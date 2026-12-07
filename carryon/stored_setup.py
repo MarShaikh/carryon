@@ -1,152 +1,214 @@
-"""What a Destination serves as a Setup, turned into something either leg can
-act on.
+"""A stored Setup, read as input: which one a pull may use, and where each item may land.
 
-A `setups/<machine>.tar.enc` key is a claim, not a fact, and ADR-0014 moved
-which part of it is the claim. The BYTES are now a fact: a Setup opens under
-the master key or it does not, so nobody without the key can author one and
-there is no plaintext tree left to edit a file inside. What stays a claim is
-everything that is not inside the seal - the NAME, which an attacker chooses
-freely because a key is where it is read from and a listing is how the user
-learns a machine exists at all, and the fact of being CURRENT, which no seal
-can carry: a versioned Destination keeps every sealed Setup ever pushed and
-all of them open. So a name is still input, refused one thing at a time
-(ADR-0009) while the run carries on, and what answers the second question is
-the Index's stamp rather than any timestamp a Destination serves.
-
-The one field an attacker cannot forge is still whether the encrypted Index
-vouches for a name, which is what _choose_setup_source requires before it
-weighs the timestamp.
-
-A stored MANIFEST is read by manifest.parse, the one reader both legs use.
-
-A leaf: archive for where a Setup sits, config for what a machine may be
-called, and the Destination base for printing an untrusted name.
+Every name here comes out of the Destination: a machine name from its listing, a MANIFEST path,
+a member of the sealed tree. A key holder wrote them (ADR-0014), and still a pull writes only to
+paths an Adapter on this machine declares, never into ~/.carryon, and names each one it refuses.
 """
 
-from __future__ import annotations
+import hmac
+from collections.abc import Collection, Mapping
+from pathlib import Path, PurePosixPath
+from typing import Final
 
-from . import archive
-from .text import printable
-from .model import machine_name_refusal
+from carryon import archive, config, fs
+from carryon import manifest as mf
+from carryon.destinations import Destination
+from carryon.entries import SetupEntry
+from carryon.model import NAME_MAX, Adapter, Chats, Skills, Tree, machine_name_refusal
+from carryon.text import printable
 
-# What a sealed Setup's key ends with, so a listing can be split back into a
-# machine name. Spelled once here rather than re-derived beside each use: it is
-# the same string `archive.setup_key` builds, and two spellings of one suffix
-# is how a machine called 'x.tar' would come back as 'x'.
-SEALED_SUFFIX = ".tar.enc"
-
-
-def _machine_name_refusal(machine: str):
-    """Why this stored Setup cannot name a machine, or None.
-
-    Every name here comes out of the Destination's own listing, which makes it
-    input: it is only a machine as far as this machine can act on it. A name
-    carryon cannot put back into a key - a backslash, a '..', a NUL, all of
-    them legal on some filesystem - is one parse_key refuses, and left to
-    the next read it would surface as a ValueError aborting a pull that had
-    already written a History to $HOME.
-
-    A directory under setups/ is a pre-ADR-0014 Setup, and the caller
-    answers that case, not this function.
-
-    The shape half is `model.machine_name_refusal` rather than a second
-    spelling here, and the round that discovered why is the reason it moved:
-    the CLI enumeration recorded THIS function as the door `--machine` goes
-    through, and this function has one caller, on the pull leg, over names
-    that never came from an argument. So the same rule now answers on the way
-    in and on the way back, and what stays here is the half that is only true
-    of a listing - a name with nothing stored under it.
-    """
-    if not machine:
-        return "the Archive holds a Setup key with no machine name in it"
-    return machine_name_refusal(machine)
+OWN_FILES: Final = ("MANIFEST.json", "RESTORE.md", archive.SETUP_STAMP_NAME)
+PATH_MAX: Final = 1024
 
 
-def _vouched_machines(index, machines) -> dict:
-    """{machine in the Archive: the Index name that vouches for it}. A case-folding filesystem
-    can hand a Setup back under another case, so a sole case-insensitive match vouches too."""
+def stale(stamp: str, entry: SetupEntry | None) -> bool:
+    """Whether a stored Setup is not the one the Index records (ADR-0014). An empty stamp
+    matches nothing; compare_digest raises on a str that is not ASCII, so bytes it is."""
+    return entry is None or not entry.stamp or not hmac.compare_digest(
+        stamp.encode("utf-8", "surrogatepass"), entry.stamp.encode("utf-8", "surrogatepass"))
+
+
+# --- which stored Setup ---------------------------------------------------------
+
+
+def _vouched(index: archive.Index, machines: Collection[str]) -> dict[str, str]:
+    """{machine in the Archive: the Index name vouching for it}. A case-folding filesystem can
+    hand a Setup back under another case, so a sole case-insensitive match vouches too."""
     vouched = {m: m for m in machines if m in index.setups}
     for name in index.setups:
-        if name in machines:
-            continue
-        renamed = [m for m in machines
-                   if m.casefold() == name.casefold() and m not in vouched]
-        if len(renamed) == 1:
+        renamed = [m for m in machines if m.casefold() == name.casefold() and m not in vouched]
+        if name not in machines and len(renamed) == 1:
             vouched[renamed[0]] = name
     return vouched
 
 
-def _setup_catalogue(dest, index) -> tuple:
-    """({machine: its Index entry, or None when none vouches for it}, [(machine, why refused)])."""
-    machines = {key[len(archive.SETUPS_PREFIX):-len(SEALED_SUFFIX)]
-                for key in dest.list(archive.SETUPS_PREFIX)
-                if key.endswith(SEALED_SUFFIX)}
-    vouched = _vouched_machines(index, machines)
-    setups, refused = {}, []
+def catalogue(dest: Destination, index: archive.Index
+              ) -> tuple[dict[str, SetupEntry | None], list[tuple[str, str]]]:
+    """({machine: its Index entry, or None when none vouches for it}, [(machine, refused)])."""
+    suffix = ".tar.enc"
+    machines = {key[len(archive.SETUPS_PREFIX):-len(suffix)]
+                for key in dest.list(archive.SETUPS_PREFIX) if key.endswith(suffix)}
+    vouched = _vouched(index, machines)
+    setups: dict[str, SetupEntry | None] = {}
+    refused: list[tuple[str, str]] = []
     for machine in sorted(machines):
-        why = _machine_name_refusal(machine)
+        why = (machine_name_refusal(machine) if machine
+               else "the Archive holds a Setup key with no machine name in it")
         if why is not None:
             refused.append((machine, why))
         else:
-            setups[machine] = index.setups.get(vouched.get(machine))
+            setups[machine] = index.setups[vouched[machine]] if machine in vouched else None
     return setups, refused
 
 
-def _index_setup_names(index) -> list:
-    return sorted(index.setups)
-
-
-def _choose_setup_source(setups: dict) -> tuple:
+def choose(setups: Mapping[str, SetupEntry | None]) -> tuple[str | None, list[str]]:
     """(the vouched machine pushed last, or None; the machines left unrestored)."""
-    candidates = {m: e for m, e in setups.items() if e is not None}
-    if candidates:
-        source = max(candidates, key=lambda m: candidates[m].pushed_at)
-        return source, sorted(set(setups) - set(candidates))
-    return None, sorted(setups)
+    vouched = {m: e for m, e in setups.items() if e is not None}
+    if not vouched:
+        return None, sorted(setups)
+    source = max(vouched, key=lambda m: vouched[m].pushed_at)
+    return source, sorted(set(setups) - set(vouched))
 
 
-_PUSH_AGAIN = (" Push a Setup from a machine with the master key, then pull "
-               "again.")
-
-
-def _no_setup_source_note(setups: dict, index_names, index_absent=True) -> str:
-    """Why this pull restores no Setup, for the report.
-
-    Three different situations reach it and they call for different sentences:
-    an Index that exists and records no Setup push, which is a key holder
-    saying nothing here is vouched for; one where the Index names Setups the
-    Archive holds no object for, which is what a deletion looks like from
-    here; and no Index at all, where nothing says whether any Setup is
-    current.
-
-    A name under setups/ costs an attacker nothing, but the bytes at it will
-    not open unless a key holder wrote them, so each sentence says where the
-    verdict comes from: the Index, or its absence."""
+def no_source(setups: Collection[str], index: archive.Index) -> str:
     held = ", ".join(printable(m) for m in sorted(setups))
-    if not index_names and not index_absent:
-        # The Index is sealed and a keyed push records itself (ADR-0014),
-        # so a name under setups/ no push accounts for was put there.
-        return (
-            f"Setup: not restored - the Archive holds Setups for {held}, but "
-            "the Index records no Setup push, so none of them is vouched "
-            f"for.{_PUSH_AGAIN}")
-    if index_names:
-        missing = ", ".join(printable(m) for m in index_names)
-        # What those objects being deleted, and a name nobody vouches for
-        # left in their place, looks like from here.
-        return (
-            f"Setup: not restored - the Index records Setup pushes for "
-            f"{missing}, but the Archive holds none of them, only {held}, "
-            f"which no master key holder pushed.{_PUSH_AGAIN}")
-    # Only a machine with no record of an Index here gets this far:
-    # _refuse_on_index_removal stops the pull before the Setup leg on any
-    # machine that has read one. So saying so is a fact, not a guess, and it
-    # is the fact that would otherwise have settled the case.
+    again = " Push a Setup from a machine with the master key, then pull again."
+    if index.setups:
+        missing = ", ".join(printable(m) for m in sorted(index.setups))
+        return (f"Setup: not restored - the Index records Setup pushes for {missing}, but the "
+                f"Archive holds none of them, only {held}, which no master key holder pushed."
+                + again)
+    if not index.absent:
+        return (f"Setup: not restored - the Archive holds Setups for {held}, but the Index "
+                "records no Setup push, so none of them is vouched for." + again)
     some, which = (("a Setup", "whether it is current") if len(setups) == 1
                    else ("Setups", "which of them is current"))
-    # The seal says who wrote a Setup and never when, and a keyed push always
-    # writes the Index (ADR-0014): a Setup with no Index most likely lost it.
-    return (
-        f"Setup: not restored - the Archive holds {some} for {held} but no "
-        "Index, and this machine has never read one there, so nothing says "
-        f"{which}.{_PUSH_AGAIN}")
+    return (f"Setup: not restored - the Archive holds {some} for {held} but no Index, and this "
+            f"machine has never read one there, so nothing says {which}." + again)
+
+
+def freshness(stored: Mapping[str, bytes], source: str, entry: SetupEntry) -> str | None:
+    """Why the stored Setup is not the one the Index vouches for, or None."""
+    stamped = archive.read_stamp(stored.get(archive.SETUP_STAMP_NAME))
+    head = f"the stored Setup for machine '{printable(source)}' "
+    tail = " Push the Setup again from a machine with the master key."
+    if stamped is None:
+        return f"{head}has no freshness stamp, so nothing says it is the current one.{tail}"
+    if stale(stamped["stamp"], entry):
+        return (f"{head}is an older one (pushed "
+                f"{printable(stamped['pushed_at'] or 'at no recorded time')}) than the Index "
+                f"records as current ({printable(entry.pushed_at or 'no time')}).{tail}")
+    return None
+
+
+# --- pull: where each stored item may land -----------------------------------------------------
+
+
+def _relative(raw: str) -> PurePosixPath | None:
+    """`raw` as a relative path with no '..' that every filesystem here can hold, or None."""
+    def too_long(text: str) -> bool:
+        return len(text.encode("utf-8", "surrogateescape")) > NAME_MAX
+    if not raw.strip() or raw.startswith("/") or "\\" in raw or not config.spellable(raw):
+        return None
+    path = PurePosixPath(raw)
+    if (len(raw.encode("utf-8", "surrogateescape")) > PATH_MAX or not path.parts
+            or ".." in path.parts or any(too_long(part) for part in path.parts)):
+        return None
+    return path
+
+
+def _declared(adapters: Mapping[str, Adapter]) -> tuple[set[str], set[str]]:
+    """(files, trees) the Adapters here declare: a Setup fills those in and names no others."""
+    files: set[str] = set()
+    trees: set[str] = set()
+    for item in (i for a in adapters.values() for i in a.items if not isinstance(i, Chats)):
+        if (rel := _relative(item.src)) is not None:
+            (trees if isinstance(item, Tree | Skills) else files).add(rel.as_posix())
+    return files, trees
+
+
+def _target(src: str, home: Path, declared: tuple[set[str], set[str]]) -> Path | fs.Refused:
+    rel = _relative(src)
+    if rel is None:
+        return fs.Refused("src is not a relative path under $HOME - absolute paths and '..' "
+                          "are refused")
+    target, posix, (files, trees) = home / rel, rel.as_posix(), declared
+    why = ("src assembles into a path longer than this machine's syscalls take"
+           if _too_long(target) else
+           "src is carryon's own state - a Setup never writes there"
+           if config.lands_in_state(target, home) else
+           "src is not a path any adapter on this machine declares - a Setup fills in the "
+           "paths this machine already carries, it does not name new ones"
+           if posix not in files and not any(posix == t or posix.startswith(t + "/")
+                                             for t in trees) else None)
+    return target if why is None else fs.Refused(why)
+
+
+def _too_long(path: Path) -> bool:
+    return len(str(path).encode("utf-8", "surrogateescape")) > PATH_MAX
+
+
+def _packed(dst: str) -> str | fs.Refused:
+    rel = _relative(dst)
+    if rel is None:
+        return fs.Refused("dst is not a relative path inside the stored Setup - absolute paths, "
+                          "'..' and names no filesystem can hold are refused")
+    if rel.as_posix() in OWN_FILES:
+        return fs.Refused("dst names one of carryon's own files in the stored Setup, which is "
+                          "bookkeeping about the Setup rather than content any item carries")
+    return rel.as_posix()
+
+
+def _lands(target: Path, item: mf.Record, dst: str, stored: Mapping[str, bytes], home: Path,
+           ) -> tuple[list[tuple[Path, str]], list[tuple[str, str]]]:
+    """(where, stored path) for each file an item restores; (member, why) for each it will not.
+
+    A file item restores the one stored file at its dst, a tree item the files under it, so a
+    MANIFEST cannot pour a tree into a path this machine carries as a single file."""
+    tree = item.kind in {"tree", "skills"}
+    members = (sorted(rel for rel in stored if rel.startswith(dst + "/")) if tree
+               else [dst] if dst in stored else [])
+    if not members:
+        return [], [("", (f"the stored Setup holds no such {'directory' if tree else 'file'} - it "
+                         "was removed from the Destination, or the MANIFEST names one that "
+                         "never existed"))]
+    if not tree:
+        return [(target, dst)], []
+    writes: list[tuple[Path, str]] = []
+    refused: list[tuple[str, str]] = []
+    for rel in members:
+        sub = _relative(rel[len(dst) + 1:])
+        landing = target if sub is None else target / sub
+        why = ("the member's name is not a relative path every filesystem here can hold"
+               if sub is None else
+               "the member assembles into a path longer than this machine's syscalls take"
+               if _too_long(landing) else
+               "the member lands in carryon's own state - a Setup never writes there, --force "
+               "included" if config.lands_in_state(landing, home) else None)
+        if why is None:
+            writes.append((landing, rel))
+        else:
+            refused.append((f" member='{printable(PurePosixPath(rel).name)}'", why))
+    return writes, refused
+
+
+def writes(manifest: mf.Manifest, stored: Mapping[str, bytes], home: Path,
+           adapters: Mapping[str, Adapter], categories: Collection[str],
+           ) -> tuple[list[tuple[Path, str]], list[tuple[str, str]]]:
+    """(target, stored path) for each file a pull writes; (item, why) for each it will not."""
+    declared = _declared(adapters)
+    writes: list[tuple[Path, str]] = []
+    refused: list[tuple[str, str]] = []
+    for key, agent in sorted(manifest.agents.items()):
+        for item in (i for i in agent.items if i.category in categories):
+            label = (f"{printable(key)} src={printable(repr(item.src))} "
+                     f"dst={printable(repr(item.dst))}")
+            target, packed = _target(item.src, home, declared), _packed(item.dst)
+            if isinstance(target, fs.Refused) or isinstance(packed, fs.Refused):
+                refused.append((label, next(r.why for r in (target, packed)
+                                            if isinstance(r, fs.Refused))))
+                continue
+            lands, bad = _lands(target, item, packed, stored, home)
+            writes += lands
+            refused += [(label + member, why) for member, why in bad]
+    return writes, refused

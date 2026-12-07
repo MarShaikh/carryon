@@ -18,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli, config, crypto, keyring  # noqa: E402
 from carryon import prompting, resolve, sync  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.test_capture import build_home  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -172,7 +173,7 @@ def test_restore_notes_are_plain(tmp_path):
     (home / ".claude" / "skills" / "mine" / "tests").mkdir()
     (home / ".claude" / "skills" / "mine" / "tests" / "t.py").write_text("x")
     out = tmp_path / "setup"
-    assert capture.run(out=out, dry=False, home=home)[0] == 0
+    assert capturing.run(out=out, dry=False, home=home)[0] == 0
     text = (out / "RESTORE.md").read_text()
     for gone in ("ADR-", "Two things", "their business", "deliberate",
                  "capability, not what built it", "installed packages",

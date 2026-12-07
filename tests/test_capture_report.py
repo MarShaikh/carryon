@@ -10,12 +10,14 @@ import json
 import os
 import pathlib
 import sys
+import tarfile
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import capture, cli  # noqa: E402
+from tests import capturing  # noqa: E402
 from tests.test_capture import build_home  # noqa: E402
 from tests.timeouts import time_limit  # noqa: E402
 
@@ -47,7 +49,7 @@ def home(tmp_path):
 
 def run(home, out, capsys, **kw):
     kw.setdefault("dry", False)
-    code, _ = capture.run(out=out, home=home, **kw)
+    code, _ = capturing.run(out=out, home=home, **kw)
     return code, capsys.readouterr().out
 
 
@@ -152,15 +154,21 @@ def test_archive_tail(home, tmp_path, capsys):
     assert lines[-1] == NOT_ENCRYPTED, out
 
 
-def test_a_file_the_archive_would_not_pack_is_named(home, tmp_path, capsys):
+def test_the_archive_packs_what_was_captured_not_what_stands_in_out(home, tmp_path,
+                                                                   capsys):
+    """The archive is packed from the capture itself, so a named pipe someone left in the
+    --out directory is neither opened (a hang) nor carried."""
     out_dir, bundle = tmp_path / "setup", tmp_path / "setup.tar.gz"
     out_dir.mkdir()
     (out_dir / "stray").mkdir()
     os.mkfifo(out_dir / "stray" / "pipe")
     with time_limit(what="the archive opened a named pipe"):
-        _, out = run(home, out_dir, capsys, archive=bundle)
-    assert any(line.startswith("  not packed: ") and "pipe" in line
-               for line in out.splitlines()), out
+        code, out = run(home, out_dir, capsys, archive=bundle)
+    assert code == 0, out
+    with tarfile.open(bundle) as tar:
+        names = tar.getnames()
+    assert "setup/MANIFEST.json" in names, names
+    assert not any("stray" in name for name in names), names
 
 
 def test_refusal_mirrors_push(home, tmp_path, capsys):
@@ -201,9 +209,9 @@ def test_hostile_names_stay_escaped(home, tmp_path, capsys):
 def test_cli_passes_verbose(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_run(**kw):
-        seen.update(kw)
-        return 0, {}
+    def fake_run(out, archive, home, choice, *, apply):
+        seen.update(verbose=choice.verbose)
+        return 0
     monkeypatch.setattr(capture, "run", fake_run)
     monkeypatch.setattr(pathlib.Path, "home", lambda: tmp_path)
     cli.main(["capture", "--out", str(tmp_path / "x"), "--verbose"])

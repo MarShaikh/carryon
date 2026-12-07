@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, keyring, setup_mark, sync  # noqa: E402
+from carryon import archive, config, keyring, setup, sync  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.test_sync import build_home_a, link_home, ns  # noqa: E402
 
@@ -48,7 +48,7 @@ def index_stamp(home, spec, machine) -> str:
 
 def here(home) -> str:
     effective = sync._effective_adapters(config.load(home), home)
-    return setup_mark.digest_here(home, effective)
+    return setup.digest_here(home, effective)
 
 
 @pytest.fixture

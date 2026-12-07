@@ -57,12 +57,12 @@ import stat
 import sys
 
 from . import (fs, __version__, capture, config, crypto, handover,
-               hooks, layout, resolve, status, sync)
+               hooks, layout, resolve, setup, status, sync)
 # No HOME here on purpose: it is bound at import in adapters/__init__, and
 # every command below asks pathlib.Path.home() for itself instead.
 from .adapters import ADAPTERS, is_installed
 from .adapters import present as adapters_present
-from .model import CATEGORIES
+from .model import CATEGORIES, SETUP_CATEGORIES
 from .destinations import SPEC_FORMS
 from .text import printable
 
@@ -433,8 +433,7 @@ def cmd_doctor(args) -> int:
     """
     home = pathlib.Path.home()
     effective = sync._effective_adapters(config.load(home), home)
-    with sync._swapped_registry(effective):
-        print(layout.format_report(layout.inspect(home)))
+    print(layout.format_report(layout.inspect(home, adapters=effective)))
     return 0
 
 
@@ -550,24 +549,14 @@ def cmd_capture(args) -> int:
     home = pathlib.Path.home()
     out = _named_path(args.out, "--out", DIR_TO_MAKE, home)
     archive = _named_path(args.archive, "--archive", FILE_TO_MAKE, home)
-    cfg = config.load(home)
-    with sync._swapped_registry(sync._effective_adapters(cfg, home)):
-        # None means every category capture takes (the Setup ones - the
-        # engine refuses history by name), which is exactly why 'all' maps
-        # to None in the parser: `capture --category all` captures a whole
-        # Setup instead of raising over a category the user never typed.
-        agents = sync._subset(args.agent, ADAPTERS, "agent")
-        categories = sync._subset(args.category, CATEGORIES, "category")
-        code, _ = capture.run(
-            out=out,
-            dry=not args.apply,
-            want_agents=agents,
-            want_categories=categories,
-            home=home,
-            archive=archive,
-            verbose=args.verbose,
-        )
-    return code
+    effective = sync._effective_adapters(config.load(home), home)
+    # None means every category capture takes (the Setup ones - the engine refuses history
+    # by name), which is why 'all' maps to None in the parser.
+    agents = sync._subset(args.agent, effective, "agent")
+    categories = sync._subset(args.category, CATEGORIES, "category")
+    choice = setup.Choice(effective, frozenset(categories or SETUP_CATEGORIES),
+                          None if agents is None else frozenset(agents), verbose=args.verbose)
+    return capture.run(out, archive, home, choice, apply=args.apply)
 
 
 def build_parser() -> argparse.ArgumentParser:

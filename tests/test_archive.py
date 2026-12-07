@@ -177,12 +177,8 @@ def test_session_and_project_labels_do_not_collide(dest):
 MASTER = b"\x11" * 32
 
 
-def build_setup(tmp_path) -> pathlib.Path:
-    src = tmp_path / "setup-src"
-    (src / "claude" / "skills" / "mine").mkdir(parents=True)
-    (src / "claude" / "settings.json").write_bytes(b'{"model": "opus"}')
-    (src / "claude" / "skills" / "mine" / "SKILL.md").write_bytes(b"authored here")
-    return src
+SETUP = {"claude/settings.json": b'{"model": "opus"}',
+         "claude/skills/mine/SKILL.md": b"authored here"}
 
 
 def test_a_setup_is_not_readable_at_the_destination(dest, tmp_path):
@@ -190,7 +186,7 @@ def test_a_setup_is_not_readable_at_the_destination(dest, tmp_path):
     that a Setup lands unencrypted so a git Destination's diffs stay legible -
     and that readability was the only thing standing between an `env` block
     holding an API key and a readable object in somebody's bucket."""
-    archive.put_setup(dest, MASTER, "laptop", build_setup(tmp_path))
+    archive.put_setup(dest, MASTER, "laptop", SETUP)
 
     keys = dest.list("carryon/setups/")
     assert keys == ["carryon/setups/laptop.tar.enc"], \
@@ -202,15 +198,9 @@ def test_a_setup_is_not_readable_at_the_destination(dest, tmp_path):
 
 
 def test_a_sealed_setup_round_trips(dest, tmp_path):
-    archive.put_setup(dest, MASTER, "laptop", build_setup(tmp_path))
+    archive.put_setup(dest, MASTER, "laptop", SETUP)
 
-    restored = tmp_path / "restored"
-    archive.get_setup(dest, MASTER, "laptop", restored)
-
-    assert (restored / "claude" / "settings.json").read_bytes() == \
-        b'{"model": "opus"}'
-    assert (restored / "claude" / "skills" / "mine" / "SKILL.md").read_bytes() \
-        == b"authored here"
+    assert archive.get_setup(dest, MASTER, "laptop") == SETUP
 
 
 def test_put_setup_replaces_the_previous_setup(dest, tmp_path):
@@ -220,21 +210,15 @@ def test_put_setup_replaces_the_previous_setup(dest, tmp_path):
     It used to take a stale-key sweep to hold this, because the Setup was a
     tree of independently-written objects. One object replacing one object is
     the same promise with nothing to remember."""
-    src = build_setup(tmp_path)
-    archive.put_setup(dest, MASTER, "laptop", src)
+    archive.put_setup(dest, MASTER, "laptop", SETUP)
+    archive.put_setup(dest, MASTER, "laptop", {"claude/settings.json": b"{}"})
 
-    (src / "claude" / "skills" / "mine" / "SKILL.md").unlink()
-    archive.put_setup(dest, MASTER, "laptop", src)
-
-    restored = tmp_path / "restored"
-    archive.get_setup(dest, MASTER, "laptop", restored)
-    assert not (restored / "claude" / "skills" / "mine" / "SKILL.md").exists()
-    assert (restored / "claude" / "settings.json").is_file()
+    assert archive.get_setup(dest, MASTER, "laptop") == {"claude/settings.json": b"{}"}
 
 
 def test_get_setup_for_an_unknown_machine_is_a_systemexit(dest, tmp_path):
     with pytest.raises(SystemExit) as exc:
-        archive.get_setup(dest, MASTER, "desktop", tmp_path / "restored")
+        archive.get_setup(dest, MASTER, "desktop")
     assert "desktop" in str(exc.value)
 
 
@@ -243,20 +227,20 @@ def test_a_setup_sealed_for_one_machine_is_refused_under_another_name(
     """The label binds the bytes to the machine as the Index spells it, so an
     Archive that serves machine-a's Setup under machine-b's key is refused
     rather than restored."""
-    archive.put_setup(dest, MASTER, "laptop", build_setup(tmp_path))
+    archive.put_setup(dest, MASTER, "laptop", SETUP)
     dest.write("carryon/setups/desktop.tar.enc",
                dest.read("carryon/setups/laptop.tar.enc"))
 
     with pytest.raises(SystemExit) as exc:
-        archive.get_setup(dest, MASTER, "desktop", tmp_path / "restored")
+        archive.get_setup(dest, MASTER, "desktop")
     assert "integrity" in str(exc.value)
 
 
 def test_a_setup_sealed_under_another_key_is_refused(dest, tmp_path):
-    archive.put_setup(dest, MASTER, "laptop", build_setup(tmp_path))
+    archive.put_setup(dest, MASTER, "laptop", SETUP)
 
     with pytest.raises(SystemExit) as exc:
-        archive.get_setup(dest, b"\x22" * 32, "laptop", tmp_path / "restored")
+        archive.get_setup(dest, b"\x22" * 32, "laptop")
     assert "integrity" in str(exc.value)
 
 
