@@ -489,6 +489,15 @@ def expanded(rel: str, data: bytes, home: str | pathlib.Path,
     return out
 
 
+def expanded_text(data: bytes, home: str | pathlib.Path,
+                  maps: tuple[tuple[str, str], ...] = ()) -> bytes:
+    """A Setup file's inverse of canon_path: '~/' expanded as text, then each --map pair."""
+    def rewrite(text: str) -> tuple[str, object]:
+        return expand_text(text, home, maps)
+    out: bytes = rekeyed(data, rewrite)[0]
+    return out
+
+
 def canon_path(value: str, home: str | pathlib.Path) -> str:
     """One path in the Archive's form: every spelling of the home becomes '~'."""
     for form in home_forms(home):

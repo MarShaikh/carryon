@@ -57,7 +57,7 @@ def catalogue(dest: Destination, index: archive.Index
         if why is not None:
             refused.append((machine, why))
         else:
-            setups[machine] = index.setups.get(vouched.get(machine, ""))
+            setups[machine] = index.setups[vouched[machine]] if machine in vouched else None
     return setups, refused
 
 
@@ -111,8 +111,8 @@ def _relative(raw: str) -> PurePosixPath | None:
     if not raw.strip() or raw.startswith("/") or "\\" in raw or not config.spellable(raw):
         return None
     path = PurePosixPath(raw)
-    if (len(raw.encode("utf-8", "surrogateescape")) > PATH_MAX or ".." in path.parts
-            or any(too_long(part) for part in path.parts)):
+    if (len(raw.encode("utf-8", "surrogateescape")) > PATH_MAX or not path.parts
+            or ".." in path.parts or any(too_long(part) for part in path.parts)):
         return None
     return path
 
@@ -133,14 +133,14 @@ def _target(src: str, home: Path, declared: tuple[set[str], set[str]]) -> Path |
         return fs.Refused("src is not a relative path under $HOME - absolute paths and '..' "
                           "are refused")
     target, posix, (files, trees) = home / rel, rel.as_posix(), declared
-    why = ("src is carryon's own state - a Setup never writes there"
+    why = ("src assembles into a path longer than this machine's syscalls take"
+           if _too_long(target) else
+           "src is carryon's own state - a Setup never writes there"
            if config.lands_in_state(target, home) else
            "src is not a path any adapter on this machine declares - a Setup fills in the "
            "paths this machine already carries, it does not name new ones"
            if posix not in files and not any(posix == t or posix.startswith(t + "/")
-                                             for t in trees) else
-           "src assembles into a path longer than this machine's syscalls take"
-           if _too_long(target) else None)
+                                             for t in trees) else None)
     return target if why is None else fs.Refused(why)
 
 
@@ -159,20 +159,29 @@ def _packed(dst: str) -> str | fs.Refused:
     return rel.as_posix()
 
 
-def _lands(target: Path, dst: str, stored: Mapping[str, bytes], home: Path,
+def _lands(target: Path, item: mf.Record, dst: str, stored: Mapping[str, bytes], home: Path,
            ) -> tuple[list[tuple[Path, str]], list[tuple[str, str]]]:
-    """(where, stored path) for each file an item restores; (member, why) for each it will not."""
-    if dst in stored:
-        return [(target, dst)], []
-    members = sorted(rel for rel in stored if rel.startswith(dst + "/"))
+    """(where, stored path) for each file an item restores; (member, why) for each it will not.
+
+    A file item restores the one stored file at its dst, a tree item the files under it, so a
+    MANIFEST cannot pour a tree into a path this machine carries as a single file."""
+    tree = item.kind in {"tree", "skills"}
+    members = (sorted(rel for rel in stored if rel.startswith(dst + "/")) if tree
+               else [dst] if dst in stored else [])
     if not members:
-        return [], [("", ("the stored Setup holds no such file or directory - it was removed "
-                         "from the Destination, or the MANIFEST names one that never existed"))]
+        return [], [("", (f"the stored Setup holds no such {'directory' if tree else 'file'} - it "
+                         "was removed from the Destination, or the MANIFEST names one that "
+                         "never existed"))]
+    if not tree:
+        return [(target, dst)], []
     writes: list[tuple[Path, str]] = []
     refused: list[tuple[str, str]] = []
     for rel in members:
-        landing = target / rel[len(dst) + 1:]
-        why = ("the member assembles into a path longer than this machine's syscalls take"
+        sub = _relative(rel[len(dst) + 1:])
+        landing = target if sub is None else target / sub
+        why = ("the member's name is not a relative path every filesystem here can hold"
+               if sub is None else
+               "the member assembles into a path longer than this machine's syscalls take"
                if _too_long(landing) else
                "the member lands in carryon's own state - a Setup never writes there, --force "
                "included" if config.lands_in_state(landing, home) else None)
@@ -199,7 +208,7 @@ def writes(manifest: mf.Manifest, stored: Mapping[str, bytes], home: Path,
                 refused.append((label, next(r.why for r in (target, packed)
                                             if isinstance(r, fs.Refused))))
                 continue
-            lands, bad = _lands(target, packed, stored, home)
+            lands, bad = _lands(target, item, packed, stored, home)
             writes += lands
             refused += [(label + member, why) for member, why in bad]
     return writes, refused

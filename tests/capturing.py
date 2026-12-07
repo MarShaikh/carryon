@@ -12,7 +12,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from carryon import capture, setup  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.model import SETUP_CATEGORIES  # noqa: E402
-from tests import capturing  # noqa: E402
 
 
 def run(out, *, home, dry=True, want_agents=None, want_categories=None, archive=None,

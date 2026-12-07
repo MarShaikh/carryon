@@ -878,3 +878,77 @@ def test_an_older_authentic_session_object_is_refused(tmp_path, capsys):
               / (UUID_S + ".jsonl"))
     assert not landed.exists(), "a rolled-back Session tree was laid down"
     assert UUID_S in out and "Index" in out
+
+
+# --- the in-memory Setup: what a partial push keeps, and what a member may name ---------
+
+
+def test_a_file_deleted_here_leaves_the_stored_setup_on_a_partial_push(paired, capsys):
+    """A partial push replaces the records of the categories it carried, and the files those
+    records held go with them. Kept, a command deleted here would ride along in every later
+    seal and come back on the next machine's pull."""
+    commands = paired.home_a / ".claude" / "commands"
+    (commands / "old.md").write_text("A command this machine later deletes.\n")
+    assert sync.push(ns(apply=True), paired.home_a) == 0
+    assert (reread_setup(paired.dest_root, "machine-a") / "claude/commands/old.md").is_file()
+
+    (commands / "old.md").unlink()
+    assert sync.push(ns(apply=True, category="capability"), paired.home_a) == 0
+    stored = reread_setup(paired.dest_root, "machine-a")
+    assert not (stored / "claude/commands/old.md").exists(), \
+        "a file deleted here was sealed again by the partial push"
+    assert (stored / "claude/commands/ship.md").is_file(), "the file still here is kept"
+    assert (stored / "claude/CLAUDE.md").is_file(), "an item the push did not carry is kept"
+
+    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    capsys.readouterr()
+    assert not (paired.home_b / ".claude/commands/old.md").exists()
+    assert (paired.home_b / ".claude/commands/ship.md").read_text() == GOOD_COMMAND
+
+
+def _writes(paired, items, stored):
+    adapters = sync._effective_adapters(config.load(paired.home_b), paired.home_b)
+    return ss.writes(mf.parse(json.dumps(manifest(items)).encode()), stored, paired.home_b,
+                     adapters, SETUP_CATEGORIES)
+
+
+def test_a_file_item_restores_one_file_and_a_tree_item_only_what_is_under_it(paired):
+    """The item's kind says what its dst may hold: a file item cannot pour a tree into a path
+    this machine carries as one file, and a tree item is not cut short by a file stored at
+    its own dst."""
+    writes, refused = _writes(paired, [item(".claude/settings.json", "claude/settings.json")],
+                              {"claude/settings.json/evil.md": b"x"})
+    assert writes == [] and len(refused) == 1
+
+    writes, refused = _writes(paired, [item(".claude/commands", "claude/commands", kind="tree")],
+                              {"claude/commands": b"x", "claude/commands/ship.md": b"y"})
+    assert writes == [(paired.home_b / ".claude/commands/ship.md", "claude/commands/ship.md")]
+    assert refused == []
+
+
+def test_a_member_name_no_filesystem_here_can_hold_is_refused_by_itself(paired):
+    """A tree member's name is checked like a src: a backslash, an over-long component and a
+    lone surrogate each come back refused by name, and the honest member beside them moves."""
+    bad = ["claude/commands/a\\b.md", "claude/commands/" + "x" * 300 + ".md",
+           "claude/commands/\ud800.md"]
+    stored = {name: b"x" for name in [*bad, "claude/commands/ship.md"]}
+    writes, refused = _writes(paired, [item(".claude/commands", "claude/commands", kind="tree")],
+                              stored)
+    assert writes == [(paired.home_b / ".claude/commands/ship.md", "claude/commands/ship.md")]
+    assert len(refused) == len(bad), refused
+
+
+@pytest.mark.parametrize("raw", [".", "./.", "", "/abs", "a/../b"])
+def test_a_path_that_names_nothing_under_home_is_not_relative(raw):
+    assert ss._relative(raw) is None
+
+
+def test_an_index_entry_under_the_empty_name_vouches_for_no_one():
+    """An Index may hold a Setup entry keyed '' (the key check allows it); a machine nothing
+    vouches for must not borrow it."""
+    class Listing:
+        def list(self, prefix):
+            return [prefix + "laptop.tar.enc"]
+    index = archive.Index(setups={"": SetupEntry("2026-01-01T00:00:00Z", "stamp")})
+    setups, refused = ss.catalogue(Listing(), index)
+    assert setups == {"laptop": None} and refused == []

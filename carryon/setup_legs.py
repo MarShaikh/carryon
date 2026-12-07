@@ -99,9 +99,20 @@ def _overlay(leg: Leg, machine: str, sealed: Sealed,
             "A partial push merges onto it, so carrying on would drop every item this push did "
             "not select")
     merged = mf.merged(old, sealed.manifest, pushed)
-    kept = {rel: data for rel, data in stored.items() if rel not in sealed.binary}
+    kept = {rel: data for rel, data in stored.items()
+            if rel not in sealed.binary and _survives(rel, old, sealed.manifest, pushed)}
     return {**kept, **sealed.files, "MANIFEST.json": mf.dumps(merged),
             "RESTORE.md": restore.build_restore(merged).encode()}, []
+
+
+def _survives(rel: str, old: mf.Manifest, fresh: mf.Manifest, pushed: Collection[str]) -> bool:
+    """Whether a stored file outlives a partial push: no record this push replaces holds it,
+    or a record it keeps does. A file the push no longer finds here is not carried forward."""
+    def holds(r: mf.Record) -> bool:
+        return rel == r.dst or rel.startswith(r.dst.rstrip("/") + "/")
+    replaced = [key in fresh.agents and r.category in pushed
+                for key, agent in old.agents.items() for r in agent.items if holds(r)]
+    return not all(replaced) or not replaced
 
 
 def _home_path(rel: str, manifest: mf.Manifest) -> str:
@@ -158,7 +169,7 @@ def _restored(target: Path, data: bytes, home: Path, pulling: "Pulling",
     except OSError as exc:
         return (f"this machine would not take that write ({fs.why_failed(exc)}) - the stored "
                 "Setup names a path that is something else here")
-    data = rekey.expanded(rel_to_home(target, home), data, home, pulling.maps)
+    data = rekey.expanded_text(data, home, pulling.maps)
     why = fs.write_owned(target, data, home, policy="force" if pulling.force else "owned")
     return None if why is None else (f"{why} - the stored Setup names a path that is "
                                       "something else here")

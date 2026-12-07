@@ -164,7 +164,7 @@ class _Walk:
 def _json_object(data: bytes) -> dict[str, object] | str:
     try:
         loaded: object = json.loads(data.decode())
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         return f"it is not the JSON this item strips keys from ({exc})"
     return {**loaded} if isinstance(loaded, dict) else "it holds no JSON object"
 
