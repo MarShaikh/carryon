@@ -151,8 +151,7 @@ def _pullable(meta, effective) -> bool:
     """Whether this machine carries History for the entry's agent at all:
     the cases pull itself reports as unrestorable are not something to
     pull."""
-    agent = meta.get("agent", "")
-    return history.chats(agent, effective) is not None
+    return history.chats(meta.agent, effective) is not None
 
 
 def _sessions(index, found, effective, home, unreadable, filed) -> list:
@@ -166,7 +165,7 @@ def _sessions(index, found, effective, home, unreadable, filed) -> list:
             continue
         label = f"{printable(uuid)} ({printable(copies[0].agent)})"
         entry = entries.get(uuid)
-        if not isinstance(entry, dict):
+        if entry is None:
             items.append((PUSH, label))
             continue
         direction = _session_direction(copies, entry, home)
@@ -176,12 +175,9 @@ def _sessions(index, found, effective, home, unreadable, filed) -> list:
             items.append((direction, label))
     for uuid in sorted(entries):
         meta = entries[uuid]
-        if uuid in local or not isinstance(meta, dict):
+        if uuid in local or not meta.cwd or not _pullable(meta, effective):
             continue
-        if not meta.get("cwd") or not _pullable(meta, effective):
-            continue
-        items.append((PULL, f"{printable(uuid)} "
-                            f"({printable(meta.get('agent', ''))})"))
+        items.append((PULL, f"{printable(uuid)} ({printable(meta.agent)})"))
     return items
 
 
@@ -195,7 +191,7 @@ def _session_direction(copies, entry, home):
         members = history.members(session, home)
         if isinstance(members, str):
             continue
-        if history.tree_hash(members) == entry.get("tree_hash"):
+        if history.tree_hash(members) == entry.tree_hash:
             return None
         if first is None:
             first = (session, members)
@@ -210,11 +206,11 @@ def _behind_by_index(entry, canon: bytes) -> bool:
     """Whether the Index alone shows this machine's main Transcript behind or
     forked: shorter than the stored one, or not its prefix. Status reads no
     object, so this is the one question it can answer without one."""
-    size, sha = entry.get("main_size"), entry.get("main_sha256")
-    if (not isinstance(size, int) or isinstance(size, bool) or size < 0
-            or not isinstance(sha, str)):
+    main = entry.main
+    if main is None or not main.sha256 or main.size is None:
         return False
-    return len(canon) < size or hashlib.sha256(canon[:size]).hexdigest() != sha
+    return (len(canon) < main.size
+            or hashlib.sha256(canon[:main.size]).hexdigest() != main.sha256)
 
 
 def _projects(index, found, effective, home, known, unreadable,
@@ -230,12 +226,12 @@ def _projects(index, found, effective, home, known, unreadable,
         members = history.members(residue, home)
         if isinstance(members, str):
             continue
-        if not isinstance(entry, dict):
+        if entry is None:
             if members:
                 items.append((PUSH, label))
             continue
         here = history.tree_hash(members)
-        there = entry.get("tree_hash")
+        there = entry.tree_hash
         if here == there:
             continue
         base = known.get(cwd)
@@ -251,12 +247,9 @@ def _projects(index, found, effective, home, known, unreadable,
         items.append((direction, label))
     for cwd in sorted(entries):
         meta = entries[cwd]
-        if cwd in local or not isinstance(meta, dict):
+        if cwd in local or not _pullable(meta, effective):
             continue
-        if not _pullable(meta, effective):
-            continue
-        items.append((PULL, f"memory {printable(cwd)} "
-                            f"({printable(meta.get('agent', ''))})"))
+        items.append((PULL, f"memory {printable(cwd)} ({printable(meta.agent)})"))
     return items
 
 
@@ -308,9 +301,9 @@ def _setup(dest, index, home, effective, mark) -> tuple:
     changed_here = here is not None and here != mark.digest
     setups, _unusable = _setup_catalogue(dest, index)
     source, _ignored = _choose_setup_source(setups)
-    if source is not None and setups[source].get("index_stamp") != mark.stamp:
+    if source is not None and setups[source].stamp != mark.stamp:
         line = (f"Setup: {printable(source)} pushed changes "
-                f"({_when(setups[source].get('pushed_at'))}) - run "
+                f"({_when(setups[source].pushed_at)}) - run "
                 "`carryon pull --apply` to bring them here")
         if changed_here:
             line += ("; it replaces the changes made here, after backing "

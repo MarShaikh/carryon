@@ -191,7 +191,7 @@ def test_a_partial_push_onto_a_setup_it_cannot_open_is_refused(paired,
     It used to treat every refusal from get_setup as 'nothing to overlay
     onto' and seal this push's slice alone, which dropped every category it
     did not select from the Archive at exit 0. That is the harm
-    _stored_setup_manifest stops the push over, arriving one step earlier.
+    an unreadable stored MANIFEST stops the push over, one step earlier.
     """
     tamper_with_setup(paired.dest_root)
     damaged = stored_object(paired.dest_root).read_bytes()

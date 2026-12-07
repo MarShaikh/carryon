@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.manifest import Manifest  # noqa: E402
 from carryon import archive, cli, config, keyring, rekey, restore, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
@@ -720,8 +721,7 @@ def test_cli_gains_the_new_verbs_and_drops_the_never_chats_claim():
 
 
 def test_restore_notes_point_at_pull_not_entangle():
-    manifest = {"version": "0.1.0", "captured_at": "2026-07-29T00:00:00+00:00",
-                "agents": {}}
+    manifest = Manifest("0.1.0", "2026-07-29T00:00:00+00:00", "~", ())
     text = restore.build_restore(manifest)
     assert "entangle" not in text
     assert "carryon pull" in text

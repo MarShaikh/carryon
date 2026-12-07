@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.entries import HistoryEntry, Main  # noqa: E402
 from carryon import tars  # noqa: E402
 from carryon import archive, discovery, history, rekey  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
@@ -368,18 +369,23 @@ def test_behind_names_why_a_push_would_lose_something():
 def test_verify_checks_a_session_by_its_main_transcript():
     main = b'{"n":1}\n'
     found = {"main.jsonl": main, "sub/j.jsonl": b"x\n"}
-    entry = {"main_path": "main.jsonl", "main_sha256": history.digest(main),
-             "tree_hash": "not what was packed - 0.2.x read twice"}
+    entry = HistoryEntry(obj="", agent="claude-code",
+                         tree_hash="not what was packed - 0.2.x read twice",
+                         main=Main("main.jsonl", history.digest(main), len(main)))
     assert history.verify(entry, found) is None
     assert "Index records" in (history.verify(
         entry, {**found, "main.jsonl": b'{"n":0}\n'}) or "")
     assert "holds no" in (history.verify(entry, {"sub/j.jsonl": b"x\n"}) or "")
 
 
+def project(tree_hash: str) -> HistoryEntry:
+    return HistoryEntry(obj="", agent="claude-code", tree_hash=tree_hash)
+
+
 def test_verify_checks_project_memory_by_its_tree_hash():
     found = {"MEMORY.md": b"notes\n"}
-    assert history.verify({"tree_hash": history.tree_hash(found)}, found) is None
-    assert history.verify({"tree_hash": history.tree_hash({"MEMORY.md": b"old\n"})},
+    assert history.verify(project(history.tree_hash(found)), found) is None
+    assert history.verify(project(history.tree_hash({"MEMORY.md": b"old\n"})),
                           found) is not None
 
 
@@ -471,7 +477,7 @@ def test_an_empty_recorded_cwd_is_no_cwd(tmp_path):
 
 
 def test_verify_refuses_an_entry_that_records_no_hash():
-    assert history.verify({"agent": "claude-code"}, {"MEMORY.md": b"x\n"}) is not None
+    assert history.verify(project(""), {"MEMORY.md": b"x\n"}) is not None
 
 
 def test_an_index_entry_whose_hash_is_not_a_string_is_set_aside():

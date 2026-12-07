@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.manifest import Manifest  # noqa: E402
 from carryon import keyring, rekey, sync  # noqa: E402
 from tests.test_sync import (PROJ_REL, UUID_A, UUID_E, build_home_a,  # noqa: E402
                              e_line, jline, ns)
@@ -181,7 +182,7 @@ def test_a_reason_is_escaped_like_the_path_beside_it(capsys):
     class Cap:
         log, declined, findings = [], [], []
         skipped = [("skill/x.md", "read failed: x\x1b[2Jy\rforged line")]
-    sync._print_setup_summary("pushed", Cap(), {"agents": {}}, [], 0, 0,
+    sync._print_setup_summary("pushed", Cap(), Manifest("", "", "", ()), [], 0, 0,
                               False)
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\r" not in out, repr(out)

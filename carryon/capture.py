@@ -73,7 +73,8 @@ from datetime import datetime, timezone
 
 from . import fs, __version__, config, development
 from .adapters import ADAPTERS, is_installed
-from .model import HISTORY, SETUP_CATEGORIES
+from .manifest import Agent, Manifest, Record, dumps, record_json
+from .model import HISTORY, SETUP_CATEGORIES, Excluded
 from .config import state_identities, unsafe_reads
 from .text import counted, printable
 from .restore import build_restore
@@ -573,17 +574,9 @@ HANDLERS = {
 }
 
 
-def _capture_agent(cap: Capture, adapter, want_categories: set) -> dict:
-    entry = {
-        "name": adapter.name,
-        "verified_against": adapter.verified_against,
-        "platforms": list(adapter.platforms),
-        "items": [],
-        "absent": [],
-        "layout_drift": [],
-        "excluded": [{"path": e.path, "what": e.what, "why": e.why}
-                     for e in adapter.exclude],
-    }
+def _capture_agent(cap: Capture, adapter, want_categories: set) -> Agent:
+    entry = {"items": [], "absent": [], "layout_drift": [],
+             "excluded": list(adapter.exclude)}
 
     for item in adapter.items:
         # A chats item names where the History lives, and the History has its
@@ -632,19 +625,22 @@ def _capture_agent(cap: Capture, adapter, want_categories: set) -> dict:
         # same class of thing as an exclude (ADR-0013). One register means the
         # MANIFEST, the restore notes and everything downstream of them get it
         # without being taught a second word.
-        entry["excluded"] += [{"path": path, "what": development.WHAT,
-                               "why": development.WHY}
+        entry["excluded"] += [Excluded(path, development.WHAT, development.WHY)
                               for path in extra.pop("declined", ())]
-        record = {"src": item.src, "dst": item.dst, "kind": item.kind,
-                  "category": item.category, "note": item.note}
-        record.update(extra)
-        entry["items"].append(record)
+        entry["items"].append(Record(
+            item.src, item.dst, item.kind, item.category, item.note,
+            stripped_keys=tuple(extra.get("stripped_keys", ())),
+            carried=tuple(extra.get("carried", ())),
+            re_resolvable=tuple(extra.get("re_resolvable", ())),
+            external=tuple(extra.get("external", {}).items())))
 
     if not entry["items"]:
         cap.say("      (nothing in the selected categories)")
     for missing in entry["layout_drift"]:
         cap.say(f"      !!  {missing} is missing - {adapter.name} may have moved it")
-    return entry
+    return Agent(adapter.name, adapter.verified_against, tuple(adapter.platforms),
+                 tuple(entry["items"]), tuple(entry["absent"]),
+                 tuple(entry["layout_drift"]), tuple(entry["excluded"]))
 
 
 def state_reads(want_agents, want_categories, home) -> list:
@@ -749,17 +745,10 @@ def run(out: pathlib.Path, dry: bool, want_agents=None, want_categories=None,
     return _finish(cap, manifest, out, dry, archive, verbose)
 
 
-def _new_manifest(want_categories, home) -> dict:
-    return {
-        "tool": "carryon",
-        "version": __version__,
-        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "source_home": str(home),
-        "categories": sorted(want_categories),
-        "scope": "A Setup: config + capability + knowledge. "
-                 "History travels separately, encrypted.",
-        "agents": {},
-    }
+def _new_manifest(want_categories, home) -> Manifest:
+    return Manifest(__version__,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    str(home), tuple(sorted(want_categories)))
 
 
 def collect(out: pathlib.Path, dry: bool, want_agents, want_categories,
@@ -786,11 +775,11 @@ def collect(out: pathlib.Path, dry: bool, want_agents, want_categories,
             cap.say(f"  --  {adapter.name}: not set up here, skipped")
             continue
         cap.say(f"  {adapter.name}  ({key})")
-        manifest["agents"][key] = _capture_agent(cap, adapter, want_categories)
+        manifest.agents[key] = _capture_agent(cap, adapter, want_categories)
         cap.say("")
 
     if digest_into is not None:
-        digest_into["digest"] = setup_digest(cap.seen, manifest["agents"])
+        digest_into["digest"] = setup_digest(cap.seen, manifest.agents)
         digest_into["paths"] = sorted(cap.seen)
     if not dry:
         # Through the same writer as every item, because these two say what
@@ -799,7 +788,7 @@ def collect(out: pathlib.Path, dry: bool, want_agents, want_categories,
         # directory a restore cannot read. Counted apart from the items.
         cap.items_written, cap.items_bytes = cap.files, cap.bytes
         cap._write(out / "MANIFEST.json",
-                   json.dumps(manifest, indent=2).encode(), "MANIFEST.json")
+                   dumps(manifest), "MANIFEST.json")
         cap._write(out / "RESTORE.md", build_restore(manifest).encode(),
                    "RESTORE.md")
     return cap, manifest
@@ -816,8 +805,8 @@ def setup_digest(seen: dict, agents: dict) -> str:
     its note. An adapter's notes, exclusion reasons, platforms and
     verified_against are carryon's own words, and an upgrade that rewords
     one must not read as a Setup changed here."""
-    shape = {key: [{k: v for k, v in record.items() if k != "note"}
-                   for record in entry.get("items", ())]
+    shape = {key: [{k: v for k, v in record_json(record).items() if k != "note"}
+                   for record in entry.items]
              for key, entry in agents.items()}
     body = json.dumps({"files": seen, "agents": shape}, sort_keys=True,
                       separators=(",", ":"), default=str)
@@ -876,14 +865,12 @@ def write_archive(out: pathlib.Path, archive: pathlib.Path,
     return skipped
 
 
-def home_path_of(staged: str, manifest: dict) -> str:
+def home_path_of(staged: str, manifest: Manifest) -> str:
     """A file's path under $HOME, from its path in the captured Setup: the
     item whose landing path holds it says where it came from."""
-    for entry in manifest["agents"].values():
-        for item in entry.get("items", ()):
-            dst, src = item.get("dst"), item.get("src")
-            if not (isinstance(dst, str) and isinstance(src, str)):
-                continue
+    for entry in manifest.agents.values():
+        for item in entry.items:
+            dst, src = item.dst, item.src
             if staged == dst:
                 return src
             if staged.startswith(dst.rstrip("/") + "/"):
@@ -891,7 +878,7 @@ def home_path_of(staged: str, manifest: dict) -> str:
     return staged
 
 
-def print_summary(state: str, cap: Capture, manifest: dict, secrets: str,
+def print_summary(state: str, cap: Capture, manifest: Manifest, secrets: str,
                   verbose: bool, extra=()) -> None:
     """The Setup half of a report: what was captured, then everything that
     did not go the way it was declared, each named (ADR-0016).
@@ -901,7 +888,7 @@ def print_summary(state: str, cap: Capture, manifest: dict, secrets: str,
     holding a possible secret travels, and `extra` lines of the caller's own
     go after the files this machine would not hand over.
     """
-    names = ", ".join(entry["name"] for entry in manifest["agents"].values())
+    names = ", ".join(entry.name for entry in manifest.agents.values())
     print(f"Setup: {state} ({printable(names) or 'nothing set up here'})")
     if verbose:
         for line in cap.log:
@@ -911,18 +898,18 @@ def print_summary(state: str, cap: Capture, manifest: dict, secrets: str,
         print(f"  not carried: {printable(rel)} - {printable(why)}")
     for line in extra:
         print(line)
-    for entry in manifest["agents"].values():
-        for item in entry.get("items", ()):
-            for name, target in sorted(item.get("external", {}).items()):
-                print(f"  not carried: {printable(item['src'])}/"
+    for entry in manifest.agents.values():
+        for item in entry.items:
+            for name, target in sorted(item.external):
+                print(f"  not carried: {printable(item.src)}/"
                       f"{printable(name)} - a link managed elsewhere "
                       f"({printable(target)})")
     for rel in cap.declined:
         print(f"  left out: {printable(rel)} (development files)")
-    for entry in manifest["agents"].values():
-        if entry["layout_drift"]:
-            print(f"  {printable(entry['name'])}: "
-                  f"{counted(len(entry['layout_drift']), 'expected path')} "
+    for entry in manifest.agents.values():
+        if entry.layout_drift:
+            print(f"  {printable(entry.name)}: "
+                  f"{counted(len(entry.layout_drift), 'expected path')} "
                   "missing - run `carryon doctor`")
     if cap.findings:
         print(f"  possible secrets in {counted(len(cap.findings), 'file')}, "
@@ -934,7 +921,7 @@ def print_summary(state: str, cap: Capture, manifest: dict, secrets: str,
 NOT_ENCRYPTED = "This Setup is not encrypted - keep it somewhere private."
 
 
-def _finish(cap: Capture, manifest: dict, out: pathlib.Path, dry: bool,
+def _finish(cap: Capture, manifest: Manifest, out: pathlib.Path, dry: bool,
             archive: pathlib.Path = None, verbose: bool = False) -> tuple:
     """capture's report: push's Setup summary, then what was written and the
     one thing about it a user must not miss - it is not encrypted."""

@@ -247,12 +247,14 @@ landed before the first published version (#30). So these go:
 | `rekey.py` | canonical/expand, `--map` | 120 |
 | `crypto.py`, `keyring.py`, `secrets.py` | as now, typed | 300 |
 | `destinations/` | `Destination` Protocol, `Key`, dir/git/rclone, `from_spec` | 760 |
-| `archive.py` | `Index` parse/load/save, object put/get, probe, Setup objects | 385 |
+| `archive.py` | `Index` parse/load/save, object put/get, probe, Setup objects | 365 |
+| `entries.py` | the typed Index entries and their reader | 120 |
+| `manifest.py` | `Manifest`, its parser and writer, the partial merge, neutralising | 215 |
 | `tars.py` | pack, read as input, unpack | 110 |
 | `discovery.py` | the two layouts read as `Tree`s; what could not be carried | 265 |
 | `history.py` | members, the verification rule, `verdict`, land | 290 |
 | `history_legs.py` | the History half of push and pull, and its report lines | 340 |
-| `setup.py` | collect, neutralise, restore, partial merge, capture | 400 |
+| `setup.py` | collect, restore, capture | 400 |
 | `report.py` | `Outcome` union, render | 150 |
 | `lock.py` | the Archive lock, as a context manager typed on `Wait \| NoWait` | 60 |
 | `hooks.py` | install/uninstall, session-end job, session-start line | 250 |
@@ -343,9 +345,15 @@ parsers. Tests on wording and on private functions go.
      diverges file by file, as its memory does. The rest of #50 is fixed in
      discovery, and CI adds Python 3.14 to the matrix. The lock already wraps
      push from the Index read to the seal.
-4. **Setup.** `setup.py`, the partial merge, `capture`, and the `Manifest`
-   parser. Index entries are typed here, all three catalogues at once, now
-   that both engines that read them are rewritten.
+4. **Setup**, in two PRs.
+   - 4a: the typed formats. `manifest.py` (`Manifest`, its one parser and
+     writer, the partial merge, neutralising) and `entries.py` (typed Index
+     entries, all three catalogues at once). A stored MANIFEST carryon did
+     not write refuses the Setup, or the partial push, by name. The Setup
+     freshness check is "stamp matches Index". The legacy readers go
+     (abstraction 15).
+   - 4b: `setup.py`, the capture and restore engine over the typed
+     `Manifest`, with adapters passed explicitly (`_swapped_registry` goes).
 5. **Commands.** init, join, recover, pair, status, resolve, handover, doctor,
    hooks, cli, and `report.py` for what they print. The ratchet then covers
    the whole package.

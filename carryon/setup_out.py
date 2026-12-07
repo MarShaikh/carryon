@@ -15,30 +15,26 @@ carried, because ADR-0006 forbids folding case and nothing here can tell a PNG
 from a note.
 
 The one non-obvious thing: a partial push MERGES onto what the Archive already
-holds, so a document the Destination authored is an input to a document a key
-holder then signs. Pull restores a Setup solely from what the MANIFEST names,
-so what the merge carries forward is a field this carryon writes holding a
-shape this carryon produces - everything else is dropped, and named in the
-report, because an agent dropped silently here is an agent no later pull lays
-down.
+holds (manifest.merged). The stored MANIFEST goes through the one parser, and a
+push refuses rather than merge onto one it cannot read: pull restores a Setup
+solely from what the MANIFEST names, so a merge that dropped what it could not
+read would drop it from every later pull.
 
-Sits above authentication (what the previous tag vouched for) and stored_setup
-(what the Destination serves as a MANIFEST); the way-in leg imports neither of
-this module's names, which is the point of the split.
+Sits above authentication (which stored Setup the Index calls current) and
+manifest (the one reader and writer of a MANIFEST).
 """
 
 from __future__ import annotations
 
-import json
 import pathlib
-import re
 import shutil
 import tempfile
 
 from . import archive, rekey, restore
+from . import manifest as mf
 from .authentication import _stale_stamp, stamped_or_none
+from .manifest import Manifest
 from .text import printable
-from .stored_setup import _stored_setup_manifest
 
 
 # --- how the Setup half spells this machine's home ---------------------------
@@ -83,237 +79,7 @@ def _home_near_misses(text: str, home) -> int:
 # --- merging a partial capture onto what the Archive already holds -----------
 
 
-# What a MANIFEST holds at the top level. A stored one can hold anything: it
-# comes out of a sealed object now (ADR-0014), so its author held the master
-# key, which narrows who can write one without making it carryon's own output
-# - a key holder's older or newer carryon, or a compromised machine, writes
-# whatever it likes. A partial push writes its merge back into the Archive, so
-# a key the capture engine never produces is dropped here rather than
-# accumulated, sealed and served on.
-_MANIFEST_FIELDS = ("tool", "version", "captured_at", "source_home",
-                    "categories", "scope", "agents")
-
-
-def _renderable(value) -> bool:
-    """Whether every string anywhere inside `value` can be written to a file.
-
-    A partial push re-renders RESTORE.md out of the merged MANIFEST, and
-    write_text encodes strictly - so a lone surrogate, which is legal in JSON
-    and legal in a Python str, is a UnicodeEncodeError at the write. It
-    reaches here as pure ASCII on the Destination ('\\ud800' is six ordinary
-    characters in a JSON file) and every guard between there and the write
-    asks isinstance(x, str), which it answers yes to.
-
-    NOT config.spellable, which is the same question about a different
-    destination: that one encodes with surrogateescape because it is asking
-    whether a syscall will look at a path, and surrogateescape accepts the
-    \\udc80-\\udcff range by design. This asks whether the string can be
-    written into a document, and the answer there is strict UTF-8 or nothing.
-
-    Iterative rather than recursive because the document is untrusted and
-    arbitrarily deep: json.loads has already refused anything past the
-    recursion limit (_JSON_REFUSALS), and a checker that added its own frames
-    on top of a document that only just parsed would be a second limit, hit
-    later and reported worse.
-    """
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            try:
-                item.encode("utf-8")
-            except UnicodeEncodeError:
-                return False
-        elif isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
-        elif isinstance(item, list):
-            stack.extend(item)
-    return True
-
-
-def _carryable_item(raw):
-    """One stored item, or None when it is not one this carryon would have
-    written. Fields it does not know ride along untouched - so the whole item
-    is asked the renderability question, not just the three named fields."""
-    if not isinstance(raw, dict):
-        return None
-    if not all(isinstance(raw.get(field), str)
-               for field in ("src", "dst", "kind")):
-        return None
-    if not isinstance(raw.get("carried", []), list):
-        return None
-    if not isinstance(raw.get("external", {}), dict):
-        return None
-    if not _renderable(raw):
-        return None
-    return raw
-
-
-def _carryable_agent(raw):
-    """A stored agent entry with the fields a MANIFEST is rendered from made
-    recognisable, or None when it is not an entry at all.
-
-    A partial push carries forward agents it did not capture, and the keyless
-    path (ADR-0004) has no tag to check them against, so their shape is
-    checked rather than assumed. restore.build_restore subscripts
-    agent['excluded'], agent['items'] and each item's 'kind', 'dst' and 'src'
-    with no guard at all, so one key left out of a planted entry was a
-    KeyError straight out of `carryon push --category` - a traceback where
-    ADR-0009 asks for a sentence, from a document the Destination authored.
-
-    "Recognisable" now includes writable-back-out. Every check here was an
-    isinstance against str, and a string is not the same thing as a string
-    this machine can put in a file: the same push that could not subscript a
-    missing key could not encode a lone surrogate either, and the second one
-    survived the fix for the first. The whole entry is asked, once, after the
-    per-field repairs - fields this carryon does not know ride along into the
-    document, so they have to be able to ride along out of it.
-    """
-    if not isinstance(raw, dict):
-        return None
-    agent = dict(raw)
-    if not isinstance(agent.get("name"), str):
-        agent["name"] = "(a stored entry naming no agent)"
-    items = agent.get("items")
-    agent["items"] = ([i for i in items if _carryable_item(i) is not None]
-                      if isinstance(items, list) else [])
-    excluded = agent.get("excluded")
-    agent["excluded"] = ([e for e in excluded
-                          if isinstance(e, dict)
-                          and all(isinstance(e.get(f), str)
-                                  for f in ("path", "what", "why"))]
-                         if isinstance(excluded, list) else [])
-    if not _renderable(agent):
-        return None
-    return agent
-
-
-def _merge_setup_manifest(stored: dict, fresh: dict, pushed_categories,
-                          dropped=None) -> dict:
-    """The stored MANIFEST with a freshly captured slice layered in.
-
-    Per agent, fresh items replace stored items in the pushed categories only;
-    agents not captured this time (absent here, or filtered by --agent) carry
-    over. This matters because pull restores a Setup solely from what the
-    MANIFEST names: overlaying the files while writing the partial capture's
-    manifest as-is would silently drop every unselected item from all
-    subsequent pulls until the next full push.
-
-    Nothing is taken from `stored` unchecked, because `stored` came back from
-    the Destination and is the attacker's to author (ADR-0009). It used to
-    start from dict(stored), which carried every top-level key and every
-    uncaptured agent whole into a document the key holder then signed. What
-    survives now is a field this carryon writes, holding a shape this carryon
-    produces: a set union over the integer 7 raised TypeError, sorting
-    categories mixed with non-strings raised another, and an agent missing a
-    key was a KeyError out of the renderer - none of them a shape to repair,
-    all of them a shape to ignore.
-
-    `dropped` collects a sentence per stored entry ignored, because ignoring
-    one is not nothing: pull restores a Setup solely from what the MANIFEST
-    names, so an agent dropped here is an agent no later pull lays down. It
-    was a silent decision and the report the caller prints is the whole of
-    the difference between a partial push that declined something and one
-    that is mysteriously short an agent."""
-    if dropped is None:
-        dropped = []
-    merged = {key: value for key, value in stored.items()
-              if key in _MANIFEST_FIELDS and _renderable(value)}
-    for key in ("tool", "version", "captured_at", "source_home", "scope"):
-        if key in fresh:
-            merged[key] = fresh[key]
-    known = stored.get("categories")
-    merged["categories"] = sorted(
-        {c for c in (known if isinstance(known, list) else [])
-         if isinstance(c, str) and _renderable(c)}
-        | {c for c in fresh.get("categories", []) if isinstance(c, str)})
-    stored_agents = stored.get("agents")
-    agents = {}
-    if isinstance(stored_agents, dict):
-        for key, stored_agent in stored_agents.items():
-            name = printable(str(key))
-            if not isinstance(key, str) or not _renderable(key):
-                dropped.append(
-                    f"the stored agent keyed {name} is not named by anything "
-                    "this machine can write back out")
-                continue
-            agent = _carryable_agent(stored_agent)
-            if agent is None:
-                dropped.append(
-                    f"stored agent {name} is not an entry this carryon could "
-                    "write back out, so it is not carried into the merged "
-                    "MANIFEST and no later pull will restore it")
-                continue
-            was = stored_agent.get("items")
-            lost = (len(was) - len(agent["items"])
-                    if isinstance(was, list) else 0)
-            if lost:
-                dropped.append(
-                    f"stored agent {name} carried {lost} item(s) this "
-                    "carryon could not write back out; the rest of the entry "
-                    "is merged as usual")
-            agents[key] = agent
-    for key, fresh_agent in fresh.get("agents", {}).items():
-        stored_agent = agents.get(key)
-        if stored_agent is None:
-            agents[key] = fresh_agent
-            continue
-        kept = [item for item in stored_agent["items"]
-                if item.get("category") not in pushed_categories]
-        replacement = dict(fresh_agent)
-        replacement["items"] = kept + list(fresh_agent.get("items", []))
-        agents[key] = replacement
-    merged["agents"] = agents
-    return merged
-
-
-# --- making the staged tree machine-neutral ----------------------------------
-
-
-# Anything still shaped like a filesystem root after the home has been
-# rewritten names some directory on this machine - a team share, a volume, a
-# case-variant home resolve() would not normalise. An Archive names no
-# machine, so those are withheld rather than published.
-_ABSOLUTE = re.compile(r"^(?:/|\\\\|[A-Za-z]:[\\/])")
-WITHHELD = "(withheld: a path on the machine this Setup came from)"
-
-
-def _neutralise_manifest(manifest: dict, home) -> tuple:
-    """(manifest, withheld): a MANIFEST with no local path left in it.
-
-    The guarantee is per string value, not per field: the capture engine
-    records the home it read from *and* the resolved target of every
-    externally owned skill symlink - a dotfiles repo, typically - and an
-    adapter or item kind added later can record another without anyone
-    revisiting this function. That is right for a local `carryon capture`
-    directory and wrong for the Archive, which is machine-neutral by ADR-0006
-    whatever it is sealed with - every machine paired here opens it.
-
-    Two steps, because rewriting alone cannot cover the second: a value under
-    the home becomes '~', and a value that is still absolute afterwards is
-    withheld. That closes the cases a rewrite has to leave alone - a target
-    outside $HOME entirely, and a spelling of the home that differs only by
-    case, which ADR-0006 forbids folding.
-    """
-    # rekey._walk is the recursion canonicalise_jsonl already runs over a
-    # parsed Transcript line: string values only, keys untouched (ADR-0006).
-    # Reaching for a private helper beats a third path-rewriter that would
-    # then have to be kept in step with the other two.
-    withheld = []
-
-    def canon(value: str) -> tuple:
-        new = _canon_home(value, home)
-        if _ABSOLUTE.match(new):
-            withheld.append(new)
-            new = WITHHELD
-        return new, new != value, 0
-
-    neutral, _, _ = rekey._walk(manifest, canon)
-    return neutral, len(withheld)
-
-
-def _neutralise_staged_setup(staging, manifest: dict, home) -> tuple:
+def _neutralise_staged_setup(staging, manifest: Manifest, home) -> tuple:
     """The whole staged Setup made machine-neutral.
     (manifest, withheld, near, undecodable).
 
@@ -363,10 +129,10 @@ def _neutralise_staged_setup(staging, manifest: dict, home) -> tuple:
         if neutral_text != text:
             path.write_bytes(neutral_text.encode("utf-8"))
 
-    neutral, withheld = _neutralise_manifest(manifest, home)
+    neutral, withheld = mf.neutral(manifest, home)
     path = staging / "MANIFEST.json"
     if path.is_file():
-        path.write_text(json.dumps(neutral, indent=2))
+        path.write_bytes(mf.dumps(neutral))
         (staging / "RESTORE.md").write_text(restore.build_restore(neutral))
     return neutral, withheld, near, undecodable
 
@@ -414,7 +180,7 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
     staging = pathlib.Path(staging)
     with tempfile.TemporaryDirectory(prefix="carryon-overlay-") as merged_dir:
         base = pathlib.Path(merged_dir)
-        raw = None
+        stored = None
         try:
             archive.get_setup(dest, master, machine, base)
         except archive.SetupMissing as exc:
@@ -437,7 +203,7 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
             # A Setup that will not open, or a Destination that failed to
             # serve it, is not an Archive with no Setup. Reading it as one
             # sealed this push's slice over the whole stored Setup at exit 0
-            # - the harm _stored_setup_manifest stops the push over.
+            # - the harm an unreadable MANIFEST stops the push over.
             raise SystemExit(
                 "refusing a partial Setup push: the stored Setup could not "
                 f"be read to merge onto ({exc}). Carrying on would drop "
@@ -446,7 +212,7 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
                 "replace it.")
         else:
             stamped = stamped_or_none(base)
-            if stamped is None or _stale_stamp(stamped, index_entry or {}):
+            if stamped is None or _stale_stamp(stamped, index_entry):
                 # The push door's half of the freshness rule, and the reason
                 # this function cannot simply trust what unsealed. Carrying a
                 # superseded tree forward into a NEW object under a NEW stamp
@@ -462,10 +228,15 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
                     "served back in its place. Push the whole Setup "
                     "(`carryon push --apply` with no --category or --agent) "
                     "to replace it.")
-            raw = (base / "MANIFEST.json").read_bytes() \
-                if (base / "MANIFEST.json").is_file() else None
-
-        stored = _stored_setup_manifest(raw, prefix)
+            stored = mf.read(base)
+            if isinstance(stored, str):
+                raise SystemExit(
+                    f"refusing a partial Setup push: {stored} - in the "
+                    f"Archive's stored Setup ({printable(prefix)}.tar.enc). "
+                    "A partial push merges onto it, so carrying on would "
+                    "drop every item this push did not select. Push the "
+                    "whole Setup (`carryon push --apply` with no --category "
+                    "or --agent) to replace it.")
         # The overlay itself: this push's slice lands on top of the stored
         # tree, and what it did not capture survives underneath. Files are
         # copied rather than the staging dir being packed directly, which is
@@ -484,12 +255,8 @@ def _push_partial_setup(dest, master, machine, staging, manifest,
         for rel in withheld:
             (base / rel).unlink(missing_ok=True)
         if stored is not None:
-            dropped = []
-            merged = _merge_setup_manifest(stored, manifest, pushed_categories,
-                                           dropped)
-            for why in dropped:
-                print(f"  drop     {printable(prefix)}/MANIFEST.json - {why}")
-            (base / "MANIFEST.json").write_text(json.dumps(merged, indent=2))
+            merged = mf.merged(stored, manifest, pushed_categories)
+            (base / "MANIFEST.json").write_bytes(mf.dumps(merged))
             (base / "RESTORE.md").write_text(restore.build_restore(merged))
         (base / archive.SETUP_STAMP_NAME).write_bytes(
             archive.stamp_bytes(pushed_at, stamp))

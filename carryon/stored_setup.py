@@ -17,23 +17,13 @@ The one field an attacker cannot forge is still whether the encrypted Index
 vouches for a name, which is what _choose_setup_source requires before it
 weighs the timestamp.
 
-The one non-obvious thing: the two readers of a stored MANIFEST are twins that
-refuse at different sizes, which is why they sit side by side here rather than
-one calling the other. A pull can skip one Setup and finish, so
-_stored_manifest hands back a report line; a push that ignored one would
-merge onto nothing and silently drop from the Archive every item it did not
-select, so _stored_setup_manifest stops the command and names the file. Same
-bytes, same refusals - _JSON_REFUSALS lives here because all three of its users
-do - and the unit refused is the whole difference.
+A stored MANIFEST is read by manifest.parse, the one reader both legs use.
 
 A leaf: archive for where a Setup sits, config for what a machine may be
 called, and the Destination base for printing an untrusted name.
 """
 
 from __future__ import annotations
-
-import json
-import pathlib
 
 from . import archive
 from .text import printable
@@ -44,78 +34,6 @@ from .model import machine_name_refusal
 # the same string `archive.setup_key` builds, and two spellings of one suffix
 # is how a machine called 'x.tar' would come back as 'x'.
 SEALED_SUFFIX = ".tar.enc"
-
-
-# --- the twin readers of a stored MANIFEST -----------------------------------
-
-
-# Every way json.loads says no to attacker-authored bytes. RecursionError is
-# the one a two-exception guard misses, and it is the cheapest to trigger:
-# 400 KB of '[' is a pull that dies before it reports anything. It is a
-# RuntimeError rather than a ValueError, so it has to be named.
-_JSON_REFUSALS = (ValueError, UnicodeDecodeError, AttributeError,
-                  RecursionError)
-
-
-def _stored_manifest(staging) -> tuple:
-    """(manifest, None) for the stored Setup's MANIFEST, or (None, why).
-
-    It comes out of a sealed object an untrusted Archive served, so a key
-    holder wrote it - but a key holder's older or newer carryon, or one with a
-    bug, which is enough: missing, unparseable and not-an-object are report
-    lines, not a traceback out of a pull that has already laid a History
-    down."""
-    path = pathlib.Path(staging) / "MANIFEST.json"
-    if not path.is_file():
-        return None, ("stored Setup has no MANIFEST.json - cannot map it "
-                      "back onto $HOME; skipped")
-    try:
-        manifest = json.loads(path.read_text())
-    except _JSON_REFUSALS as exc:
-        return None, (f"stored Setup's MANIFEST.json will not parse ({exc}); "
-                      "skipped")
-    except OSError as exc:
-        return None, (f"stored Setup's MANIFEST.json will not read ({exc}); "
-                      "skipped")
-    if not isinstance(manifest, dict):
-        return None, ("stored Setup's MANIFEST.json is not a JSON object; "
-                      "skipped")
-    return manifest, None
-
-
-def _stored_setup_manifest(raw, prefix):
-    """The Archive's stored MANIFEST for this machine, or None if it holds
-    none. SystemExit if it holds one that is not a MANIFEST.
-
-    This is the sibling read path to pull's, and it had no guard of any kind:
-    a partial push has to read the stored MANIFEST before it can overlay onto
-    it, and handed the bytes straight to json.loads. ADR-0009's rule does not
-    stop at the pull - a stored MANIFEST is input on the way out too.
-
-    A sentence rather than a report line, because the two sides differ in
-    what they can do next. A pull can skip one Setup and finish; a push that
-    ignored an unreadable MANIFEST would write a merged one built from
-    nothing, which silently drops from the Archive every item this push did
-    not select - so it stops and names the file instead.
-    """
-    if raw is None:
-        return None
-    unusable = SystemExit(
-        f"the MANIFEST.json inside the Archive's stored Setup "
-        f"({prefix}.tar.enc) will not parse, and a partial push has to merge "
-        "onto it - carrying on would drop every item this push did not "
-        "select from the stored Setup. Push the whole Setup (`carryon push "
-        "--apply` with no --category or --agent) to replace it.")
-    try:
-        stored = json.loads(raw.decode("utf-8"))
-    except _JSON_REFUSALS:
-        raise unusable
-    if not isinstance(stored, dict):
-        raise unusable
-    return stored
-
-
-# --- the catalogue: which names are machines, and who vouches ----------------
 
 
 def _machine_name_refusal(machine: str):
@@ -145,151 +63,44 @@ def _machine_name_refusal(machine: str):
 
 
 def _vouched_machines(index, machines) -> dict:
-    """{listed machine name: the Index entry that vouches for it}.
-
-    The Index is encrypted, so a name recorded there was put there by a master
-    key holder - the one thing about a listed Setup an attacker cannot forge,
-    since the key it sits at is theirs to choose.
-
-    Exact names first, and a name listed exactly always answers for itself.
-    Then the case-folded fallback, which exists because a Destination can
-    rename and on a case-insensitive one (APFS, NTFS) 'setups/MACHINE-A.tar.enc'
-    IS 'setups/machine-a.tar.enc' - the same object holding the same honest
-    bytes, while index['setups'] is keyed by whatever spelling the pushing
-    machine used. Comparing exactly there let a rename take the vouching off an
-    honest Setup: add one invented name beside it and the pull restored nothing
-    at all, at exit 0, with no key involved.
-
-    Since ADR-0014 the fallback is WORDING rather than a guard, and it is kept
-    deliberately rather than by oversight. The seal's label binds the machine
-    name, so a renamed object does not open under the Index's spelling whatever
-    this function says: with the fold the renamed name is chosen and the seal
-    refuses it, without the fold nothing is vouched and the pull says so
-    instead. Both exit non-zero, both restore nothing, and a planted Setup
-    claiming the year 9999 loses either way - so what the fold still changes is
-    only which sentence the user reads, and the one it produces names the
-    machine they were expecting. Removing it should be a decision, not a
-    side effect, which is why it is pinned by a test.
-    """
-    entries = index.setups
-    if not isinstance(entries, dict):
-        return {}
-    vouched = {m: m for m in machines if m in entries}
-    for name in entries:
+    """{machine in the Archive: the Index name that vouches for it}. A case-folding filesystem
+    can hand a Setup back under another case, so a sole case-insensitive match vouches too."""
+    vouched = {m: m for m in machines if m in index.setups}
+    for name in index.setups:
         if name in machines:
             continue
-        fold = name.casefold()
         renamed = [m for m in machines
-                   if m.casefold() == fold and m not in vouched]
+                   if m.casefold() == name.casefold() and m not in vouched]
         if len(renamed) == 1:
             vouched[renamed[0]] = name
     return vouched
 
 
 def _setup_catalogue(dest, index) -> tuple:
-    """(setups, refused) for every Setup the Archive holds.
-
-    setups is machine -> {'pushed_at', 'vouched', ...}; refused is (name, why)
-    for every key under setups/ that cannot be treated as a machine's Setup at
-    all.
-
-    A Setup's timestamp comes from the sealed Index (ADR-0014), never from
-    anything the Destination serves in the clear.
-
-    The listing is used only as DISCOVERY. Which machines an
-    Archive holds is still read off the Destination, because a name nobody can
-    read is a name nobody can offer the user - so the names here are still
-    input, still go through `_machine_name_refusal`, and still prove nothing on
-    their own. What makes one trustworthy is that `archive.get_setup` unseals
-    it later; what makes it CURRENT is the Index's stamp.
-    """
-    machines, sealed = set(), set()
-    for key in dest.list(archive.SETUPS_PREFIX):
-        rest = key[len(archive.SETUPS_PREFIX):]
-        if rest.endswith(SEALED_SUFFIX):
-            machine = rest[:-len(SEALED_SUFFIX)]
-            machines.add(machine)
-            sealed.add(machine)
-            continue
-        # A key under setups/ that is not a sealed object is an Archive from
-        # before ADR-0014 - a directory per machine. Its name is still listed
-        # so the user is told it is there and why nothing can be done with it,
-        # rather than the Archive appearing to hold no Setups at all.
-        machines.add(rest.partition("/")[0])
-    entries = index.setups
-    if not isinstance(entries, dict):
-        entries = {}
+    """({machine: its Index entry, or None when none vouches for it}, [(machine, why refused)])."""
+    machines = {key[len(archive.SETUPS_PREFIX):-len(SEALED_SUFFIX)]
+                for key in dest.list(archive.SETUPS_PREFIX)
+                if key.endswith(SEALED_SUFFIX)}
     vouched = _vouched_machines(index, machines)
     setups, refused = {}, []
     for machine in sorted(machines):
         why = _machine_name_refusal(machine)
         if why is not None:
-            # Before the read, not after: asking the Destination for this
-            # name at all is what would end the pull.
             refused.append((machine, why))
-            continue
-        if machine not in sealed:
-            # How Setups were stored before they were sealed (ADR-0014).
-            refused.append((machine, "it is unencrypted, from an older "
-                                     "carryon - push again from a machine "
-                                     "with the master key to replace it"))
-            continue
-        entry = entries.get(vouched.get(machine), {})
-        known = entry.get("pushed_at", "") if isinstance(entry, dict) else ""
-        # A str, or nothing: the value reaches a report line and a
-        # comparison, and a TypeError there would escape the one
-        # `except SystemExit` around this call after the pull had already
-        # written to $HOME.
-        if not isinstance(known, str):
-            known = ""
-        # index_name is the Index's own spelling of the machine - the one the
-        # pushing side bound into the seal's label - which a case-folding
-        # Destination rename must not detach from the object it vouches for.
-        setups[machine] = {"pushed_at": known,
-                           "vouched": machine in vouched,
-                           "index_name": vouched.get(machine),
-                           "index_pushed_at": known,
-                           "index_stamp": (entry.get("stamp")
-                                           if isinstance(entry, dict)
-                                           else None)}
+        else:
+            setups[machine] = index.setups.get(vouched.get(machine))
     return setups, refused
 
 
-# --- whose Setup this pull restores ------------------------------------------
-
-
 def _index_setup_names(index) -> list:
-    """Every machine the encrypted Index records a Setup push for, sorted.
-
-    Non-empty means a master key holder has pushed a Setup to this Archive at
-    some point - the fact _no_setup_source_note uses to tell a deletion from
-    an Archive that never held one."""
     return sorted(index.setups)
 
 
 def _choose_setup_source(setups: dict) -> tuple:
-    """(source, ignored): whose Setup this pull restores, or None.
-
-    A listed name is a claim and the Index is the only answer to it, so among
-    machines the Index vouches for the stamp breaks the tie, and a machine it
-    does not vouch for cannot win however new it says it is. The timestamp
-    being weighed is the Index's own, not one a Destination serves: ADR-0014
-    put the Setup inside a seal, so there is no captured_at in the clear left
-    to raise.
-
-    This machine's own name buys nothing here. A machine name is
-    socket.gethostname(), a guessable string rather than a secret, and a
-    machine that holds the master key and pushed a Setup is already in
-    index['setups'].
-
-    No Index vouches for nothing, so it chooses nothing (ADR-0014's
-    amendment), and _no_setup_source_note says why."""
-    candidates = {m: e for m, e in setups.items() if e["vouched"]}
+    """(the vouched machine pushed last, or None; the machines left unrestored)."""
+    candidates = {m: e for m, e in setups.items() if e is not None}
     if candidates:
-        # The Index's timestamp alone: every candidate is vouched, and the
-        # time comes from the sealed Index rather than from anything the
-        # Destination serves in the clear.
-        source = max(candidates, key=lambda m: candidates[m]["pushed_at"])
+        source = max(candidates, key=lambda m: candidates[m].pushed_at)
         return source, sorted(set(setups) - set(candidates))
     return None, sorted(setups)
 

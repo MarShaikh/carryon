@@ -9,12 +9,13 @@ Each returns what it did as data; `push_lines` and `pull_lines` turn that into t
 The Setup half, the lock, the State and the Index seal stay with the command (sync.py).
 """
 
+import dataclasses
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from carryon import archive, history, rekey
+from carryon import archive, entries, history, rekey
 from carryon.destinations import Destination
 from carryon.discovery import Found, Kind, Tree
 from carryon.history import Digests, Members
@@ -58,12 +59,11 @@ def _digests(found: Members) -> Digests:
     return {rel: history.digest(data) for rel, data in found.items()}
 
 
-def _fetch(leg: Leg, kind: Kind, key: str, entry: Mapping[str, object]) -> Members | str:
+def _fetch(leg: Leg, kind: Kind, key: str, entry: entries.HistoryEntry) -> Members | str:
     """The stored tree the Index names, checked against the Index; or why it is not usable."""
     get = archive.get_session if kind == "sessions" else archive.get_project
     try:
-        found = history.stored(get(leg.dest, leg.master, key, entry.get("object")),
-                               entry.get("object"))
+        found = history.stored(get(leg.dest, leg.master, key, entry.obj), entry.obj)
     except archive.ObjectRefused as exc:
         return str(exc)
     if isinstance(found, str):
@@ -71,22 +71,24 @@ def _fetch(leg: Leg, kind: Kind, key: str, entry: Mapping[str, object]) -> Membe
     return history.verify(entry, found) or found
 
 
-def _meta(tree: Tree, found: Members, machine: str, now: str, home: Path) -> archive.Entry:
-    meta: archive.Entry = {"agent": tree.agent, "machine": machine,
-                           "tree_hash": history.tree_hash(found), "pushed_at": now}
-    if tree.kind == "sessions":  # the fields 0.2.x reads, so the format does not move
-        main = found.get(tree.main, b"")
-        meta.update(cwd=rekey.canon_path(tree.cwd, home) if tree.cwd else None,
-                    main_path=tree.main, main_size=len(main),
-                    main_sha256=hashlib.sha256(main).hexdigest())
-    return meta
+def _entry(tree: Tree, found: Members, obj: str, stamp: tuple[str, str],
+           home: Path) -> entries.HistoryEntry:
+    machine, now = stamp
+    entry = entries.HistoryEntry(obj=obj, agent=tree.agent, tree_hash=history.tree_hash(found),
+                                 machine=machine, pushed_at=now)
+    if tree.kind == "projects":
+        return entry
+    main = found.get(tree.main, b"")
+    cwd = rekey.canon_path(tree.cwd, home) if tree.cwd else None
+    sha = hashlib.sha256(main).hexdigest()
+    return dataclasses.replace(entry, cwd=cwd, main=entries.Main(tree.main, sha, len(main)))
 
 
 def _push_skip(leg: Leg, tree: Tree, found: Members, bases: Digests) -> str | None:
     """Why this Tree must not be pushed now, or None."""
     if tree.key in {r.key for r in leg.index.refused if r.catalogue == tree.kind}:
         return UNREADABLE_RECORD
-    entry = leg.index.catalogue(tree.kind).get(tree.key)
+    entry = leg.index.history(tree.kind).get(tree.key)
     if entry is None:
         return None
     stored = _fetch(leg, tree.kind, tree.key, entry)
@@ -104,8 +106,8 @@ def _push_one(leg: Leg, tree: Tree, bases: Mapping[str, Digests], out: Pushed,
         tally.other += 1
         skips.append((tree.label, found))
         return
-    entry = leg.index.catalogue(tree.kind).get(tree.key)
-    if entry is not None and entry.get("tree_hash") == history.tree_hash(found):
+    entry = leg.index.history(tree.kind).get(tree.key)
+    if entry is not None and entry.tree_hash == history.tree_hash(found):
         tally.unchanged += 1
     else:
         why = _push_skip(leg, tree, found,
@@ -119,10 +121,9 @@ def _push_one(leg: Leg, tree: Tree, bases: Mapping[str, Digests], out: Pushed,
         tally.moved += 1
         if not leg.apply:
             return
-        meta = _meta(tree, found, *stamp, leg.home)
         put = archive.put_session if tree.kind == "sessions" else archive.put_project
-        _ = put(leg.dest, leg.master, tree.key, plain, meta)
-        leg.index.catalogue(tree.kind)[tree.key] = meta
+        obj = put(leg.dest, leg.master, tree.key, plain)
+        leg.index.history(tree.kind)[tree.key] = _entry(tree, found, obj, stamp, leg.home)
         out.changed = True
     if tree.kind == "projects" and leg.apply:
         out.agreed[tree.key] = _digests(found)
@@ -174,26 +175,25 @@ def _local(found: Found, kind: Kind, key: str, root: Path, home: Path) -> Tree |
                 None)
 
 
-def _where(entry: Mapping[str, object], kind: Kind, key: str,
+def _where(entry: entries.HistoryEntry, kind: Kind, key: str,
            pulling: Pulling) -> tuple[Chats, str] | str:
     """(where the agent keeps its Sessions, the recorded cwd), or why it cannot land here."""
-    agent = entry.get("agent")
-    agent = agent if isinstance(agent, str) else ""
+    agent = entry.agent
     item = history.chats(agent, pulling.adapters)
     if agent not in pulling.adapters:
         return f"no adapter for agent {agent!r}"
     if item is None:
         return (f"agent {agent!r} carries no History on this machine (excluded in config?) - "
                 "it stays in the Archive")
-    cwd = entry.get("cwd") if kind == "sessions" else key
-    if not isinstance(cwd, str) or not cwd:
+    cwd = entry.cwd if kind == "sessions" else key
+    if not cwd:
         return "pushed without a cwd - no local project dir can be derived"
     return item, cwd
 
 
 def _pull_one(leg: Leg, kind: Kind, key: str, pulling: Pulling, out: Pulled) -> None:
-    entry = leg.index.catalogue(kind)[key]
-    label = f"{key} ({entry.get('agent', '')})" if kind == "sessions" else key
+    entry = leg.index.history(kind)[key]
+    label = f"{key} ({entry.agent})" if kind == "sessions" else key
     where = _where(entry, kind, key, pulling)
     if isinstance(where, str):
         out.unrestorable.append((label, where))
@@ -205,7 +205,7 @@ def _pull_one(leg: Leg, kind: Kind, key: str, pulling: Pulling, out: Pulled) -> 
         if isinstance(here, str):
             out.unrestorable.append((label, f"{here}; nothing was written"))
             return
-        if history.tree_hash(here) == entry.get("tree_hash"):
+        if history.tree_hash(here) == entry.tree_hash:
             out.tally[kind].unchanged += 1
             if kind == "projects" and leg.apply:
                 out.unchanged[key] = _digests(here)
@@ -220,8 +220,8 @@ def _pull_one(leg: Leg, kind: Kind, key: str, pulling: Pulling, out: Pulled) -> 
 def _land(leg: Leg, ref: tuple[Kind, str, str], root: Path, pulling: Pulling,
           out: Pulled) -> None:
     kind, key, verb = ref
-    entry = leg.index.catalogue(kind)[key]
-    label = f"{key} ({entry.get('agent', '')})" if kind == "sessions" else key
+    entry = leg.index.history(kind)[key]
+    label = f"{key} ({entry.agent})" if kind == "sessions" else key
     stored = _fetch(leg, kind, key, entry)
     if isinstance(stored, str):  # damaged, or not the version the Index records (ADR-0012)
         out.unrestorable.append((label, stored))
@@ -259,7 +259,7 @@ def pull(leg: Leg, pulling: Pulling) -> Pulled:
     """Lay down every Index entry this machine does not already hold."""
     out = Pulled()
     for kind in KINDS:
-        for key in sorted(leg.index.catalogue(kind)):
+        for key in sorted(leg.index.history(kind)):
             _pull_one(leg, kind, key, pulling, out)
     return out
 

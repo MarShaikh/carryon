@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.manifest import to_json  # noqa: E402
 from carryon import capture, config, development, layout, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
@@ -53,7 +54,8 @@ def build_home(tmp_path) -> pathlib.Path:
 
 
 def run(home, out, **kw):
-    return capture.run(out=out, dry=False, home=home, **kw)
+    code, typed = capture.run(out=out, dry=False, home=home, **kw)
+    return code, to_json(typed)  # as MANIFEST.json holds it
 
 
 def with_config(home, **cfg_kw):
@@ -191,7 +193,7 @@ def test_the_manifest_names_what_was_declined(tmp_path):
         f"the declined tree is named nowhere in {excluded}"
     assert all(isinstance(declined[0][field], str)
                for field in ("path", "what", "why")), \
-        "it has to survive setup_out._carryable_agent to reach a MANIFEST"
+        "an excluded entry carryon writes must parse back as one"
 
 
 def test_a_decline_is_not_a_skip(tmp_path, capsys):

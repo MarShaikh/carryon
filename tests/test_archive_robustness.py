@@ -63,7 +63,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
-from carryon import (archive, config, crypto, destinations,  # noqa: E402
+from carryon import (archive, config, crypto, destinations, entries,  # noqa: E402
                      discovery, keyring, rekey, status, sync)
 from carryon.model import Config, parse_config  # noqa: E402
 
@@ -163,10 +163,20 @@ def archived(tmp_path, capsys):
 
 
 def open_archive(archived):
-    """(dest, master, index) as a key holder sees them."""
+    """(dest, master, index) as a key holder sees them: the Index as raw JSON
+    catalogues, so a test can write a shape this carryon never would."""
     master = keyring.fetch_master(home=archived.home_a)
     dest = destinations.from_spec(archived.dest_spec, archived.home_a)
-    return dest, master, archive.load_index(dest, master)
+    raw = json.loads(crypto.unseal(dest.read(archive.INDEX_KEY), master,
+                                   archive.INDEX_LABEL))
+    index = types.SimpleNamespace(
+        revision=raw.pop("revision"), sessions=raw.pop("sessions", {}),
+        projects=raw.pop("projects", {}), setups=raw.pop("setups", {}),
+        extra=raw)
+    index.catalogue = {"sessions": index.sessions,
+                       "projects": index.projects,
+                       "setups": index.setups}.__getitem__
+    return dest, master, index
 
 
 def seal_index(dest, master, index) -> None:
@@ -228,7 +238,7 @@ def damage_object(archived, catalogue, key, plaintext=NOT_A_TAR,
     dest.write(entry["object"], crypto.seal(plaintext, master, label))
     if not keep_main:
         entry.pop("main_sha256", None)
-    archive.save_index(dest, master, index)
+    seal_index(dest, master, index)
     return entry["object"]
 
 
@@ -243,9 +253,9 @@ def clone_session(archived, new_uuid, source=U1) -> None:
     dest, master, index = open_archive(archived)
     meta = dict(index.sessions[source])
     tar = archive.get_session(dest, master, source, meta["object"])
-    archive.put_session(dest, master, new_uuid, tar, meta)
+    meta["object"] = archive.put_session(dest, master, new_uuid, tar)
     index.sessions[new_uuid] = meta
-    archive.save_index(dest, master, index)
+    seal_index(dest, master, index)
 
 
 def restored_sessions(home) -> set:
@@ -828,8 +838,9 @@ def test_carryon_will_not_seal_an_index_it_could_not_open_again(archived):
     difference between answering it here and answering it at the next load is
     the difference between one failed push and an Archive nobody can open.
     """
-    dest, master, index = open_archive(archived)
-    index.sessions[".."] = dict(index.sessions[U1])
+    dest, master, _ = open_archive(archived)
+    index = archive.load_index(dest, master)
+    index.sessions[".."] = index.sessions[U1]
 
     with pytest.raises(SystemExit) as exc:
         archive.save_index(dest, master, index)
@@ -1111,8 +1122,9 @@ def test_a_fresh_entry_wins_over_the_record_it_replaces(archived):
     opened = archive.load_index(dest, master)
     assert list(opened.sessions) == [U1], \
         "the damaged entry was not set aside"
-    opened.sessions[U2] = {"agent": "claude-code", "cwd": "~/code/two",
-                              "tree_hash": "fresh", "object": "x"}
+    opened.sessions[U2] = entries.HistoryEntry(
+        obj="x", agent="claude-code", tree_hash="fresh", cwd="~/code/two",
+        main=entries.Main("a.jsonl", "", 0))
     archive.save_index(dest, master, opened)
 
     written = stored_index(dest, master)

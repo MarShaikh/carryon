@@ -34,6 +34,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, destinations, sync  # noqa: E402
+from carryon import manifest as mf  # noqa: E402
+from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
     SETUP_CATEGORIES, ListsOneExtraKey, archive_plaintext_containing,
@@ -413,13 +415,13 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
     setups = paired.dest_root / "carryon" / "setups"
     os.rename(setups / "machine-a.tar.enc", setups / "MACHINE-A.tar.enc")
     dest = destinations.from_spec(paired.dest_spec, paired.home_b)
-    index = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
+    entry = SetupEntry("2026-01-01T00:00:00Z", "stamp")
+    index = archive.Index(setups={"machine-a": entry})
 
     catalogue, _refused = sync._setup_catalogue(dest, index)
 
-    assert catalogue["MACHINE-A"]["vouched"] is True
-    assert catalogue["MACHINE-A"]["index_name"] == "machine-a", \
-        "the fold vouched for the name without recording whose entry it used"
+    assert catalogue["MACHINE-A"] is entry, \
+        "the fold did not vouch for the name with the entry it matched"
 
 
 VOUCHING_INDEX = archive.Index(setups={"machine-a": {"pushed_at": "2026-01-01T00:00:00Z"}})
@@ -465,7 +467,7 @@ def test_a_symlinked_directory_member_of_a_stored_tree_is_named(tmp_path,
     cfg = config.load(paired.home_b)
     declared = sync._declared_paths(
         sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(doc, staging, paired.home_b, declared)
+    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
 
     sources = [str(src) for _, src in writes]
     assert not any("id_ed25519" in s for s in sources), \

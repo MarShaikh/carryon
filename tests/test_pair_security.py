@@ -82,11 +82,6 @@ def fresh_home(tmp_path, name) -> pathlib.Path:
     return home
 
 
-def make_meta():
-    return {"agent": "claude", "cwd": "~/p", "machine": "laptop",
-            "tree_hash": "a" * 64, "pushed_at": "2026-07-30T00:00:00Z"}
-
-
 # --- A: the published object name must not name the secret -------------------
 
 
@@ -195,8 +190,8 @@ def test_a_session_served_at_another_sessions_key_is_refused(dest):
     objects, hand back the wrong one. Nothing in the ciphertext used to say
     where it belonged, so it decrypted cleanly and pull laid Session B's
     tree down as Session A."""
-    key_a = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
-    key_b = archive.put_session(dest, MASTER, UUID_B, TAR_B, make_meta())
+    key_a = archive.put_session(dest, MASTER, UUID_A, TAR_A)
+    key_b = archive.put_session(dest, MASTER, UUID_B, TAR_B)
 
     dest.write(key_a, dest.read(key_b))  # the swap
 
@@ -209,9 +204,8 @@ def test_a_session_served_at_another_sessions_key_is_refused(dest):
 
 def test_a_project_residue_served_as_a_session_is_refused(dest):
     """Cross-type replay too, not just Session for Session."""
-    session_key = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
-    project_key = archive.put_project(dest, MASTER, "~/other", TAR_B,
-                                      make_meta())
+    session_key = archive.put_session(dest, MASTER, UUID_A, TAR_A)
+    project_key = archive.put_project(dest, MASTER, "~/other", TAR_B)
 
     dest.write(session_key, dest.read(project_key))
     with pytest.raises(SystemExit):
@@ -219,7 +213,7 @@ def test_a_project_residue_served_as_a_session_is_refused(dest):
 
 
 def test_the_index_served_as_a_session_is_refused(dest):
-    key = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
+    key = archive.put_session(dest, MASTER, UUID_A, TAR_A)
     archive.save_index(dest, MASTER, archive.Index())
 
     dest.write(key, dest.read(archive.INDEX_KEY))
@@ -228,7 +222,7 @@ def test_the_index_served_as_a_session_is_refused(dest):
 
 
 def test_a_session_served_as_the_index_is_refused(dest):
-    key = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
+    key = archive.put_session(dest, MASTER, UUID_A, TAR_A)
     dest.write(archive.INDEX_KEY, dest.read(key))
     with pytest.raises(SystemExit) as exc:
         archive.load_index(dest, MASTER)
@@ -239,7 +233,7 @@ def test_a_session_served_as_the_index_is_refused(dest):
 
 
 def test_a_flipped_ciphertext_byte_is_refused(dest):
-    key = archive.put_session(dest, MASTER, UUID_A, TAR_A, make_meta())
+    key = archive.put_session(dest, MASTER, UUID_A, TAR_A)
     blob = bytearray(dest.read(key))
     blob[-1] ^= 0x01
     dest.write(key, bytes(blob))

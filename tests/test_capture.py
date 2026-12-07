@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from carryon.manifest import to_json  # noqa: E402
 from carryon import capture  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.model import CATEGORIES, CONFIG, HISTORY, SETUP_CATEGORIES  # noqa: E402
@@ -47,7 +48,8 @@ def build_home(tmp_path) -> pathlib.Path:
 
 
 def run(home, out, **kw):
-    return capture.run(out=out, dry=False, home=home, **kw)
+    code, typed = capture.run(out=out, dry=False, home=home, **kw)
+    return code, to_json(typed)  # as MANIFEST.json holds it
 
 
 def test_symlinked_skills_are_not_carried(tmp_path):
@@ -202,7 +204,7 @@ def test_the_engine_skips_chats_even_when_history_is_in_the_wanted_set(tmp_path)
 
     entry = capture._capture_agent(cap, ADAPTERS["claude-code"],
                                    set(CATEGORIES))
-    assert all(i["kind"] != "chats" for i in entry["items"])
+    assert all(i.kind != "chats" for i in entry.items)
     assert not (out / "history").exists()
 
 

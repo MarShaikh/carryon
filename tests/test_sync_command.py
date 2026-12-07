@@ -120,7 +120,7 @@ def stored_session_members(dest, master, uuid) -> dict:
     """{member name: bytes} of the Archive's copy of one Session tree."""
     index = archive.load_index(dest, master)
     tar_bytes = archive.get_session(dest, master, uuid,
-                                    index.sessions[uuid]["object"])
+                                    index.sessions[uuid].obj)
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
         return {m.name: tar.extractfile(m).read()
                 for m in tar.getmembers() if m.isfile()}
@@ -552,11 +552,9 @@ def test_a_setup_only_pull_ignores_history_catalogue_damage(pushed, tmp_path,
     ignore is a status a script learns to ignore - and, under sync, one
     that used to stop the push half over a leg nobody asked for."""
     home_a, dest_spec = pushed
-    from tests.test_index_replay import open_index, seal_index
-    dest_root = tmp_path / "archive"
-    index = open_index(home_a, dest_root)
-    index.sessions["bad-entry-no-machine-can-read"] = 42
-    seal_index(home_a, dest_root, index)
+    from tests.test_index_replay import edit_index
+    edit_index(home_a, tmp_path / "archive", lambda raw: raw["sessions"].update(
+        {"bad-entry-no-machine-can-read": 42}))
     home_b = build_home_b(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
     capsys.readouterr()
@@ -570,7 +568,7 @@ def test_a_setup_only_pull_ignores_history_catalogue_damage(pushed, tmp_path,
     assert "could not read" in capsys.readouterr().out
 
 
-def test_a_manifest_category_is_validated_before_it_filters(paired, capsys):
+def test_a_manifest_category_carryon_does_not_know_refuses_the_setup(paired, capsys):
     """The category field comes off the stored MANIFEST, beside src and dst.
     Unhashable was a raw TypeError out of a pull whose History had already
     landed; malformed-but-hashable was an item silently dropped, and a
@@ -608,14 +606,15 @@ def test_a_manifest_category_is_validated_before_it_filters(paired, capsys):
     code = sync.pull(ns(apply=True, category="config"), paired.home_b)
     out = capsys.readouterr().out
 
-    assert isinstance(code, int), "the pull crashed instead of finishing"
-    assert "not a category carryon knows" in out, \
-        "a malformed category was dropped without a word"
-    assert out.count("not a category carryon knows") == 2, \
-        "one of the two malformed spellings was silently dropped"
-    assert (paired.home_b / ".claude" / "keybindings.json").read_text() == \
-        '{"ok": true}\n', \
-        "the honest item beside the malformed ones did not restore"
+    # One parser reads the MANIFEST (docs/simplify-plan.md, abstraction 3): a
+    # category it does not know makes the document one carryon did not
+    # write, so the Setup is refused by name and nothing from it lands -
+    # rather than half of it, under a filter that cannot honestly apply.
+    assert code == 2, "a refused Setup must show in the exit code"
+    assert "Setup: not restored" in out and "not a Setup category" in out, \
+        "a malformed category was not named"
+    assert not (paired.home_b / ".claude" / "keybindings.json").exists(), \
+        "part of a MANIFEST carryon could not read was restored"
 
 
 SETUP_NOT_SYNCED = "Setup: not synced - `carryon push` and `pull` carry it"

@@ -12,10 +12,11 @@ import secrets
 import string
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal
 
 from carryon import crypto, tars
 from carryon.destinations import Destination, Key, missing_container, parse_key
+from carryon.entries import Catalogue, HistoryEntry, SetupEntry, entry_json, typed_entry
 from carryon.model import is_object
 from carryon.text import printable
 
@@ -33,12 +34,7 @@ SETUP_STAMP_NAME: Final = "SETUP.stamp"
 SETUP_STAMP_VERSION: Final = 1
 _LOCATOR_CHARS = frozenset(string.ascii_uppercase + string.digits)
 
-Catalogue: TypeAlias = Literal["sessions", "projects", "setups"]
 CATALOGUES: Final[tuple[Catalogue, ...]] = ("sessions", "projects", "setups")
-Entry: TypeAlias = dict[str, object]
-_ENTRY_STRINGS: Final[dict[Catalogue, tuple[str, ...]]] = {
-    "sessions": ("agent", "cwd", "main_path", "main_sha256", "tree_hash"),
-    "projects": ("agent", "tree_hash"), "setups": ()}
 _RESTORE_EARLIER = ("It was sealed under this recovery key, so it was written by a machine "
                     "that holds it - restore an earlier copy of the Archive, or push from a "
                     "machine whose Index is intact.")
@@ -66,9 +62,9 @@ class IndexRefusal:
 @dataclass
 class Index:
     revision: int = 0  # 0: no Index yet
-    sessions: dict[str, Entry] = field(default_factory=dict[str, Entry])
-    projects: dict[str, Entry] = field(default_factory=dict[str, Entry])
-    setups: dict[str, Entry] = field(default_factory=dict[str, Entry])
+    sessions: dict[str, HistoryEntry] = field(default_factory=dict[str, HistoryEntry])
+    projects: dict[str, HistoryEntry] = field(default_factory=dict[str, HistoryEntry])
+    setups: dict[str, SetupEntry] = field(default_factory=dict[str, SetupEntry])
     refused: tuple[IndexRefusal, ...] = ()
     extra: dict[str, object] = field(default_factory=lambda: {"version": INDEX_VERSION})
 
@@ -76,8 +72,11 @@ class Index:
     def absent(self) -> bool:
         return self.revision == 0
 
-    def catalogue(self, name: Catalogue) -> dict[str, Entry]:
-        return {"sessions": self.sessions, "projects": self.projects, "setups": self.setups}[name]
+    def history(self, name: Literal["sessions", "projects"]) -> dict[str, HistoryEntry]:
+        return self.sessions if name == "sessions" else self.projects
+
+    def keys(self, name: Catalogue) -> set[str]:
+        return set(self.setups if name == "setups" else self.history(name))
 
 
 def key_refusal(catalogue: Catalogue, key: str) -> str | None:
@@ -93,21 +92,6 @@ def key_refusal(catalogue: Catalogue, key: str) -> str | None:
     if not key or key in (".", "..") or "/" in key:
         return "not a name one directory can be called"
     return "a name holding a NUL" if "\x00" in key else None
-
-
-def entry_refusal(catalogue: Catalogue, key: str, entry: object) -> str | None:
-    why = key_refusal(catalogue, key)
-    if why is not None:
-        return (f"its key in the '{catalogue}' catalogue is {why}. A catalogue key is what the "
-                "object it stands for is sealed and named under")
-    if not is_object(entry):
-        return (f"the '{catalogue}' catalogue holds a {type(entry).__name__} under that name "
-                "where carryon writes an object")
-    wrong = [name for name in _ENTRY_STRINGS[catalogue]
-             if entry.get(name) is not None and not isinstance(entry.get(name), str)]
-    return None if not wrong else (
-        f"it records '{wrong[0]}' as a {type(entry.get(wrong[0])).__name__} where carryon "
-        "writes a string")
 
 
 def _revision(value: object) -> int:
@@ -134,12 +118,14 @@ def parse_index(raw: bytes) -> Index:
                              f"catalogue is a {type(entries).__name__} where carryon writes an "
                              f"object keyed by name. {_RESTORE_EARLIER}")
         for key, entry in entries.items():
-            why = entry_refusal(name, key, entry)
-            if why is None and is_object(entry):
-                index.catalogue(name)[key] = entry
+            typed = typed_entry(name, key_refusal(name, key), entry)
+            if isinstance(typed, SetupEntry):
+                index.setups[key] = typed
+            elif isinstance(typed, HistoryEntry) and name != "setups":
+                index.history(name)[key] = typed
             else:
                 refused.append(IndexRefusal(name, key, entry, (
-                    f"{why}. It was sealed under this recovery key, so a machine that holds it "
+                    f"{typed}. It was sealed under this recovery key, so a machine that holds it "
                     "wrote this - nothing was restored or replaced for it, and carryon will not "
                     "delete a record it could not read. Push again from a machine that still "
                     "holds what it names to write a fresh entry, or restore an earlier copy of "
@@ -176,7 +162,7 @@ def save_index(dest: Destination, master_key: bytes, index: Index) -> None:
     """Seal the Index at the next revision, with every refused entry put back as it was."""
     payload: dict[str, object] = {**index.extra, "revision": index.revision + 1}
     for name in CATALOGUES:
-        bad = next((k for k in index.catalogue(name) if key_refusal(name, k) is not None), None)
+        bad = next((k for k in index.keys(name) if key_refusal(name, k) is not None), None)
         if bad is not None:
             raise SystemExit(
                 f"carryon will not seal an Index it could not open again: its '{name}' "
@@ -184,7 +170,8 @@ def save_index(dest: Destination, master_key: bytes, index: Index) -> None:
                 "Nothing was written, so the Archive's Index is untouched - but this is a bug in "
                 "carryon; please report the name above.")
         kept = {r.key: r.entry for r in index.refused if r.catalogue == name}
-        payload[name] = {**kept, **index.catalogue(name)}
+        entries = index.setups if name == "setups" else index.history(name)
+        payload[name] = {**kept, **{k: entry_json(e) for k, e in entries.items()}}
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     dest.write(INDEX_KEY, crypto.seal(raw, master_key, INDEX_LABEL))
     index.revision += 1
@@ -272,21 +259,15 @@ def put_pairing(dest: Destination, locator: str, wrapped_blob: bytes) -> None:
     dest.write(pairing_key(locator), wrapped_blob)
 
 
-def put_session(dest: Destination, master_key: bytes, uuid: str, tar_bytes: bytes,
-                meta: Entry) -> Key:
-    sealed = crypto.seal(tar_bytes, master_key, session_label(uuid))
-    return _put(dest, session_key(master_key, uuid), sealed, meta)
+def put_session(dest: Destination, master_key: bytes, uuid: str, tar_bytes: bytes) -> Key:
+    key = session_key(master_key, uuid)
+    dest.write(key, crypto.seal(tar_bytes, master_key, session_label(uuid)))
+    return key
 
 
-def put_project(dest: Destination, master_key: bytes, cwd: str, tar_bytes: bytes,
-                meta: Entry) -> Key:
-    sealed = crypto.seal(tar_bytes, master_key, project_label(cwd))
-    return _put(dest, project_key(master_key, cwd), sealed, meta)
-
-
-def _put(dest: Destination, key: Key, sealed: bytes, meta: Entry) -> Key:
-    dest.write(key, sealed)
-    meta["object"] = key
+def put_project(dest: Destination, master_key: bytes, cwd: str, tar_bytes: bytes) -> Key:
+    key = project_key(master_key, cwd)
+    dest.write(key, crypto.seal(tar_bytes, master_key, project_label(cwd)))
     return key
 
 
