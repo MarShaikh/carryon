@@ -15,7 +15,7 @@ import errno
 import hashlib
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -85,18 +85,23 @@ def verify(entry: Mapping[str, object], found: Members) -> str | None:
     """
     main, sha = entry.get("main_path"), entry.get("main_sha256")
     if isinstance(main, str) and main and isinstance(sha, str) and sha:
-        data = found.get(main)
-        if data is None:
-            return (f"the stored tree holds no {main!r}, which the Index names as its main "
-                    "Transcript - the Destination served some other tree")
-        return None if digest(data) == sha else (
-            "the stored tree's main Transcript is not the one the Index records - an older "
-            "copy, served back in place of the current one")
+        return _verify_main(main, sha, found)
     expected = entry.get("tree_hash")
-    if not isinstance(expected, str) or not expected or tree_hash(found) == expected:
-        return None
-    return ("the stored tree is not the version the Index records - an older copy, served "
-            "back in place of the current one")
+    if not isinstance(expected, str) or not expected:
+        return "the Index records no hash for it, so nothing says this object is the current one"
+    return None if tree_hash(found) == expected else (
+        "the stored tree is not the version the Index records - an older copy, served back in "
+        "place of the current one")
+
+
+def _verify_main(main: str, sha: str, found: Members) -> str | None:
+    data = found.get(main)
+    if data is None:
+        return (f"the stored tree holds no {main!r}, which the Index names as its main "
+                "Transcript - the Destination served some other tree")
+    return None if digest(data) == sha else (
+        "the stored tree's main Transcript is not the one the Index records - an older copy, "
+        "served back in place of the current one")
 
 
 def verdict(local: Local, incoming: bytes, base: str | None) -> Verdict:
@@ -188,7 +193,7 @@ class Landed:
     refused: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     owned: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     agreed: Digests = field(default_factory=dict[str, str])    # the Base each file now has
-    filed: Digests = field(default_factory=dict[str, str])     # the Archive copy filed aside
+    filed: Digests = field(default_factory=dict[str, str])     # what file_aside wrote
 
 
 @dataclass(frozen=True)
@@ -247,11 +252,7 @@ def land(found: Members, bases: Digests, at: Landing) -> Landed:
     A member whose name lands in ~/.carryon was composed by whoever sealed the tar, which takes
     the master key: there is no honest reading of it, so the whole tree is refused unwritten.
     """
-    for member in found:
-        if config.spells_state(at.root / member, at.home):
-            raise SystemExit(f"refusing tar member {member!r}: it lands in carryon's own state "
-                             "(~/.carryon), where the master key and the config naming the "
-                             "Destination live - a restored History never writes there")
+    _refuse_names(found, at.root, at.home, into_state=False)
     landed = Landed()
     for member, data in sorted(found.items()):
         target = at.root / member
@@ -262,7 +263,6 @@ def land(found: Members, bases: Digests, at: Landing) -> Landed:
         outcome, raw = _decide(member, data, target, bases.get(member), at)
         if outcome == "conflict":
             landed.conflicted.append(member)
-            landed.filed[member] = digest(data)
         elif outcome != "write":
             if outcome == "keep":
                 landed.kept.append(rel_to_home(target, at.home))
@@ -285,25 +285,59 @@ def _wrote(landed: Landed, member: str, data: bytes, raw: bytes, at: Landing) ->
             landed.replaced.append(rel)
 
 
+def _refuse_names(names: Iterable[str], root: Path, home: Path, *, into_state: bool) -> None:
+    """Refuse a whole tree, before any of it is written, over a name only its sealer chose.
+
+    tars.tar_members refuses these when it reads an object; this is the same rule where the
+    writing happens. A name that lands in ~/.carryon (outside conflicts/) took the master key to
+    compose, so there is no honest reading of it.
+    """
+    for member in names:
+        why = tars.member_refusal(member)
+        if why is None and not into_state and config.spells_state(root / member, home):
+            why = ("it lands in carryon's own state (~/.carryon), where the master key and the "
+                   "config naming the Destination live - a restored History never writes there")
+        if why is not None:
+            raise SystemExit(f"refusing tar member {member!r}: {why}")
+
+
+ALREADY_FILED = ("a copy an earlier pull filed there is still waiting, and this one does not "
+                 "extend it - merge that one, run `carryon resolve <path> --apply`, then pull "
+                 "again")
+
+
 def file_aside(found: Members, names: list[str], into: Path, at: Landing) -> Landed:
     """Write the Archive's copies of the conflicted files under ~/.carryon/conflicts/.
 
-    The same rule one directory over: a copy already filed there is someone's to merge, and is
-    replaced only by one that extends it.
+    The same rules one directory over: never through a link (ADR-0007), and a copy already
+    filed there is someone's to merge, replaced only by one that extends it. `filed` records
+    only what is on disk there now, since resolve takes it for the Base.
     """
+    _refuse_names(names, into, at.home, into_state=True)
     landed = Landed()
-    state = fs.state_dir(at.home)
     for member in names:
-        target = into / member
-        filed = read_local(target)
-        if isinstance(filed, bytes) and verdict(
-                rekey.canonical(member, filed, at.home), found[member], None) != "write":
-            landed.kept.append(rel_to_home(target, at.home))
-            continue
-        why = fs.write_owned(target, rekey.expanded(member, found[member], at.home, at.maps),
-                             state)
-        if why is not None:
-            landed.refused.append((rel_to_home(target, at.home), why))
-        else:
-            landed.written.append(rel_to_home(target, at.home))
+        _file_one(member, found[member], into / member, at, landed)
     return landed
+
+
+def _file_one(member: str, data: bytes, target: Path, at: Landing, landed: Landed) -> None:
+    rel = rel_to_home(target, at.home)
+    owner = fs.held_by(target, fs.state_dir(at.home))
+    if owner is not None:
+        landed.owned.append((rel, owner))
+        return
+    there = read_local(target)
+    if isinstance(there, bytes):
+        there = rekey.canonical(member, there, at.home)
+    outcome = verdict(there, data, None)
+    if outcome not in ("same", "write"):  # unreadable, ahead, or another divergence
+        landed.refused.append((rel, ALREADY_FILED))
+        return
+    if outcome == "write" and at.apply:
+        why = fs.write_owned(target, rekey.expanded(member, data, at.home, at.maps),
+                             fs.state_dir(at.home))
+        if why is not None:
+            landed.refused.append((rel, why))
+            return
+        landed.written.append(rel)
+    landed.filed[member] = digest(data)

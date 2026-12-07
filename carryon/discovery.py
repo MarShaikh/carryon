@@ -92,7 +92,7 @@ def _cwd_in(record: object) -> str | None:
         return None
     payload = record.get("payload")
     for value in (record.get("cwd"), payload.get("cwd") if is_object(payload) else None):
-        if isinstance(value, str) and _spellable(value):
+        if isinstance(value, str) and value and _spellable(value):
             return value
     return None
 
@@ -136,8 +136,21 @@ class _Walk:
             return []
 
     def carried(self, path: Path) -> bool:
-        if config.carry_refusal(path, self.home, self.identities) is None:
-            return True
+        return (config.carry_refusal(path, self.home, self.identities) is None
+                or self.withhold(path))
+
+    def leads_somewhere_carried(self, directory: Path) -> bool:
+        """A directory is walked through, links and all, so it is asked where it leads: never out
+        of $HOME, never into ~/.carryon. It holds no content of its own to be the key."""
+        try:
+            outside = directory.is_symlink() and not config.stays_under_home(directory, self.home)
+        except OSError:
+            outside = True
+        return ((not outside and not config.lands_in_state(directory, self.home))
+                or self.withhold(directory))
+
+    def withhold(self, path: Path) -> bool:
+        """Record `path` as kept out of the Archive; always False, so a check can end in it."""
         try:
             self.withheld.add(path.relative_to(self.home).as_posix())
         except ValueError:
@@ -145,6 +158,10 @@ class _Walk:
         return False
 
     def files_under(self, root: Path, rel: str) -> list[str]:
+        """Every file below `root`. A directory is asked the carry rule before it is walked:
+        a linked one is walked through, and must not lead out of $HOME or into ~/.carryon."""
+        if not self.leads_somewhere_carried(root):
+            return []
         try:
             paths = sorted(root.rglob("*"))
         except OSError as exc:
@@ -208,7 +225,7 @@ def _claude_projects(walk: _Walk, agent: str, src: str) -> None:
         return
     for project in walk.listing(root, src):
         pdir = f"{src}/{project.name}"
-        if walk.entry(project, pdir) == "dir":
+        if walk.entry(project, pdir) == "dir" and walk.leads_somewhere_carried(project):
             _claude_project(walk, agent, project, pdir)
 
 

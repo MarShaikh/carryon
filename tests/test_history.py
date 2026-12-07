@@ -13,6 +13,8 @@ import pathlib
 import sys
 import tarfile
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import tars  # noqa: E402
@@ -410,3 +412,82 @@ def test_tree_hash_changes_when_any_member_changes(tmp_path):
               / "wf_1" / "journal.jsonl")
     nested.write_text(nested.read_text() + jline({"step": 2}))
     assert history.tree_hash(history.members(session, home)) != before
+
+
+# --- review of #58: a directory is asked where it leads -------------------------
+
+
+def _outside(tmp_path) -> pathlib.Path:
+    outside = tmp_path / "outside-home"
+    outside.mkdir()
+    (outside / "secret.md").write_text("not this user's History\n")
+    return outside
+
+
+def test_a_memory_directory_linked_out_of_home_is_not_walked(tmp_path):
+    home = build_home(tmp_path)
+    project = home / project_dir_rel(home)
+    (project / "linked").symlink_to(_outside(tmp_path))
+
+    found = discovery.discover(home, adapters())
+
+    assert "linked/secret.md" not in memory_of(found).files
+    assert project_dir_rel(home) + "/linked" in found.withheld
+
+
+def test_a_session_subtree_linked_out_of_home_is_not_walked(tmp_path):
+    home = build_home(tmp_path)
+    project = home / project_dir_rel(home)
+    (project / (UUID_B + ".jsonl")).unlink()
+    (project / (UUID_B + ".jsonl")).write_text(jline({"cwd": "/x"}))
+    (project / UUID_B).symlink_to(_outside(tmp_path))
+
+    found = discovery.discover(home, adapters())
+
+    assert session_by_uuid(found, UUID_B).files == (UUID_B + ".jsonl",)
+    assert project_dir_rel(home) + "/" + UUID_B in found.withheld
+
+
+def test_a_project_directory_linked_into_carryons_state_is_not_walked(tmp_path):
+    home = build_home(tmp_path)
+    state = home / ".carryon"
+    state.mkdir()
+    (state / "config.json").write_text("{}")
+    (home / ".claude" / "projects" / "-planted").symlink_to(state)
+
+    found = discovery.discover(home, adapters())
+
+    assert not any(t.project_dir.endswith("-planted") for t in found.trees)
+    assert ".claude/projects/-planted" in found.withheld
+
+
+def test_an_empty_recorded_cwd_is_no_cwd(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text(jline({"cwd": ""}) + jline({"cwd": "/real"}))
+    assert discovery.recorded_cwd(path) == "/real"
+
+
+# --- review of #58: the rules refuse what they cannot vouch for ----------------
+
+
+def test_verify_refuses_an_entry_that_records_no_hash():
+    assert history.verify({"agent": "claude-code"}, {"MEMORY.md": b"x\n"}) is not None
+
+
+def test_an_index_entry_whose_hash_is_not_a_string_is_set_aside():
+    raw = json.dumps({"revision": 1, "projects": {"~/p": {"agent": "a", "tree_hash": 5}},
+                      "sessions": {UUID_A: {"agent": "a", "main_sha256": ["x"]}}})
+    index = archive.parse_index(raw.encode())
+    assert index.projects == {} and index.sessions == {}
+    assert {r.key for r in index.refused} == {"~/p", UUID_A}
+
+
+def test_land_refuses_a_traversal_name_before_writing_anything(tmp_path):
+    home = tmp_path / "home"
+    root = home / "proj"
+    root.mkdir(parents=True)
+    with pytest.raises(SystemExit):
+        history.land({"a.md": b"first\n", "../escape.md": b"x\n"}, {},
+                     landing(root, home))
+    assert not (root / "a.md").exists()
+    assert not (home / "escape.md").exists()

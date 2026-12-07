@@ -108,7 +108,8 @@ def _push_one(leg: Leg, tree: Tree, bases: Mapping[str, Digests], out: Pushed,
     if entry is not None and entry.get("tree_hash") == history.tree_hash(found):
         tally.unchanged += 1
     else:
-        why = _push_skip(leg, tree, found, bases.get(tree.key, {}))
+        why = _push_skip(leg, tree, found,
+                         bases.get(tree.key, {}) if tree.kind == "projects" else {})
         if why is not None:
             tally.other += 1
             skips.append((tree.label, why))
@@ -123,7 +124,7 @@ def _push_one(leg: Leg, tree: Tree, bases: Mapping[str, Digests], out: Pushed,
         _ = put(leg.dest, leg.master, tree.key, plain, meta)
         leg.index.catalogue(tree.kind)[tree.key] = meta
         out.changed = True
-    if tree.kind == "projects":
+    if tree.kind == "projects" and leg.apply:
         out.agreed[tree.key] = _digests(found)
 
 
@@ -167,9 +168,10 @@ class Pulling:
 
 
 def _local(found: Found, kind: Kind, key: str, root: Path, home: Path) -> Tree | None:
-    """This machine's copy: the one where the Archive's would land, else any."""
-    copies = sorted((t for t in found.of(kind) if t.key == key), key=lambda t: t.project_dir)
-    return next((t for t in copies if home / t.project_dir == root), copies[0] if copies else None)
+    """This machine's copy where the Archive's lands. A copy elsewhere - another project
+    directory, or the one a --map moves away from - is not the one being written into."""
+    return next((t for t in found.of(kind) if t.key == key and home / t.project_dir == root),
+                None)
 
 
 def _where(entry: Mapping[str, object], kind: Kind, key: str,
@@ -245,11 +247,12 @@ def _land(leg: Leg, ref: tuple[Kind, str, str], root: Path, pulling: Pulling,
     out.diverged[kind] += [history.rel_to_home(root / m, leg.home) for m in landed.conflicted]
     out.lines += [f"  conflict ~/{printable(history.rel_to_home(root / m, leg.home))} - the "
                   f"Archive's copy is under {printable(str(into))}" for m in landed.conflicted]
-    if leg.apply and landed.conflicted:
-        out.refused += history.file_aside(stored, landed.conflicted, into, at).refused
+    aside = history.file_aside(stored, landed.conflicted, into, at)
+    out.owned += aside.owned
+    out.refused += aside.refused
     if leg.apply and kind == "projects":
         out.agreed[key] = landed.agreed
-        out.filed[key] = landed.filed
+        out.filed[key] = aside.filed
 
 
 def pull(leg: Leg, pulling: Pulling) -> Pulled:

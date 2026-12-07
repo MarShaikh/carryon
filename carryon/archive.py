@@ -37,7 +37,8 @@ Catalogue: TypeAlias = Literal["sessions", "projects", "setups"]
 CATALOGUES: Final[tuple[Catalogue, ...]] = ("sessions", "projects", "setups")
 Entry: TypeAlias = dict[str, object]
 _ENTRY_STRINGS: Final[dict[Catalogue, tuple[str, ...]]] = {
-    "sessions": ("agent", "cwd", "main_path"), "projects": ("agent",), "setups": ()}
+    "sessions": ("agent", "cwd", "main_path", "main_sha256", "tree_hash"),
+    "projects": ("agent", "tree_hash"), "setups": ()}
 _RESTORE_EARLIER = ("It was sealed under this recovery key, so it was written by a machine "
                     "that holds it - restore an earlier copy of the Archive, or push from a "
                     "machine whose Index is intact.")

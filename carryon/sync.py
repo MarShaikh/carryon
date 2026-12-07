@@ -658,12 +658,6 @@ def _captured_state_reads(effective: dict, want_agents, categories,
         return capture.state_reads(want_agents, categories, home)
 
 
-# Why push left a Session or project alone, where no comparison said so.
-VANISHED = "a file in it disappeared while it was being read"
-UNREADABLE_RECORD = ("this machine can't read the Archive's record for it, "
-                     "so there is nothing to compare against")
-
-
 def push(args, home) -> int:
     # The lock is taken inside, once the push knows it will write: a dry
     # run writes nothing and should not wait on anyone (lock.py).
