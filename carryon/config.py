@@ -203,8 +203,8 @@ def read_carryable(path: pathlib.Path, home: pathlib.Path,
         return None, f"this machine would not read it ({fs.why_failed(exc)})"
 
 
-def unsafe_reads(src: str, home: pathlib.Path, identities=None,
-                 kind: str = "tree") -> list:
+def unsafe_reads(src: str, home: pathlib.Path, identities: StateIdentities | None = None,
+                 kind: str = "tree") -> list[tuple[str, str]]:
     """(home-relative path, why) for everything under `src` a Snapshot may not read."""
     home = pathlib.Path(home)
     root = home / src

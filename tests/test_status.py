@@ -401,7 +401,7 @@ def test_a_setup_pulled_whole_is_in_step(two, capsys):
 
 def test_an_adapter_reworded_by_an_upgrade_is_not_a_setup_change(two):
     import dataclasses
-    from carryon import setup_mark
+    from carryon import setup
     home_a, _home_b, _spec = two
     effective = sync._effective_adapters(config.load(home_a), home_a)
     reworded = {
@@ -410,8 +410,8 @@ def test_an_adapter_reworded_by_an_upgrade_is_not_a_setup_change(two):
             items=tuple(dataclasses.replace(item, note="reworded")
                         for item in adapter.items))
         for key, adapter in effective.items()}
-    assert (setup_mark.digest_here(home_a, reworded)
-            == setup_mark.digest_here(home_a, effective))
+    assert (setup.digest_here(home_a, reworded)
+            == setup.digest_here(home_a, effective))
 
 
 def test_a_setup_this_machine_would_refuse_still_says_what_to_pull(

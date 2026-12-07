@@ -200,7 +200,7 @@ def author_setup(dest_root, machine, items, captured_at=None,
     dest = _setup_dest(dest_root)
     base = _scratch(dest_root, "authored", machine)
     try:
-        archive.get_setup(dest, master, machine, base)
+        unseal_into(dest, master, machine, base)
     except archive.ObjectRefused:
         # No Setup stored for this machine yet, which is every test that
         # plants a whole extra machine. An empty tree is the honest start.
@@ -219,8 +219,23 @@ def author_setup(dest_root, machine, items, captured_at=None,
     entry = index.setups.get(machine) or entries.SetupEntry("", "")
     (base / archive.SETUP_STAMP_NAME).write_bytes(
         archive.stamp_bytes(entry.pushed_at, entry.stamp))
-    archive.put_setup(dest, master, machine, base)
+    archive.put_setup(dest, master, machine, files_under(base))
     _UNSEALED.pop((str(dest_root), machine), None)
+
+
+def unseal_into(dest, master, machine, base) -> None:
+    """A machine's sealed Setup, laid out under `base` for a test to read and edit."""
+    for rel, data in archive.get_setup(dest, master, machine).items():
+        target = pathlib.Path(base) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def files_under(base) -> dict:
+    """Every ordinary file under `base` by its path there: what put_setup seals."""
+    base = pathlib.Path(base)
+    return {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*"))
+            if p.is_file() and not p.is_symlink()}
 
 
 def stored_object(dest_root, machine="machine-a") -> pathlib.Path:
@@ -271,8 +286,7 @@ def stored_setup(dest_root, machine) -> pathlib.Path:
     if key not in _UNSEALED:
         base = _scratch(dest_root, "unsealed", machine)
         try:
-            archive.get_setup(_setup_dest(dest_root), _master_for(dest_root),
-                              machine, base)
+            unseal_into(_setup_dest(dest_root), _master_for(dest_root), machine, base)
         except archive.ObjectRefused:
             # A test asking about a Setup the Archive does not hold, or holds
             # in a state nothing can open. An empty directory is the honest
@@ -316,7 +330,7 @@ def reseal_setup(dest_root, machine, home_with_key) -> None:
     base = stored_setup(dest_root, machine)
     (base / archive.SETUP_STAMP_NAME).write_bytes(
         archive.stamp_bytes(entry.pushed_at, entry.stamp))
-    archive.put_setup(dest, master, machine, base)
+    archive.put_setup(dest, master, machine, files_under(base))
 
 
 def files_containing(root, needle) -> list:

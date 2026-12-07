@@ -17,11 +17,11 @@ artifact left out of a vouched tree is NOT layout drift: drift means a vendor
 moved something and is a thing to look into, and this is carryon declining to
 carry a test suite, which is working as intended. Reporting them together
 would teach a user to read the one register that is meant to alarm them as
-routine. It is asked of capture.would_decline rather than answered here, so
+routine. It is asked of setup.would_decline rather than answered here, so
 doctor cannot describe a Setup different from the one push produces.
 
 The third question is the one this walk was missing, and it is the same rule
-capture.tree_files and discovery._Walk already spell for theirs: $HOME is
+setup.tree_files and discovery._Walk already spell for theirs: $HOME is
 input. A mode-000 agent directory needs no attacker - a backup restored with
 the wrong owner, or an agent that once ran under sudo, produces one - and it
 used to come out of `doctor` as a PermissionError from inside iterdir, before
@@ -48,7 +48,7 @@ import pathlib
 import stat
 import sys
 
-from . import capture
+from . import setup
 from .adapters import ADAPTERS
 from .text import printable
 
@@ -106,7 +106,7 @@ def _entries(root) -> tuple:
         return [], f"this machine would not list it ({_why(exc)})"
 
 
-def _declared_under(root: pathlib.Path, home: pathlib.Path) -> set:
+def _declared_under(root: pathlib.Path, home: pathlib.Path, adapters) -> set:
     """Top-level names under `root` that some adapter on this machine declares.
 
     `known_entries` is the agent vendor's shape as an adapter records it, and a
@@ -122,7 +122,7 @@ def _declared_under(root: pathlib.Path, home: pathlib.Path) -> set:
     answer match the Setup this machine actually produces.
     """
     declared = set()
-    for adapter in ADAPTERS.values():
+    for adapter in adapters.values():
         for item in adapter.items:
             try:
                 rel = (pathlib.Path(home) / item.src).relative_to(root)
@@ -133,13 +133,14 @@ def _declared_under(root: pathlib.Path, home: pathlib.Path) -> set:
     return declared
 
 
-def inspect(home: pathlib.Path = HOME, platform: str = None) -> dict:
+def inspect(home: pathlib.Path = HOME, platform: str = None, adapters=None) -> dict:
     """Report unknown entries, platform coverage and anything unreadable."""
     home = pathlib.Path(home)
     platform = platform or sys.platform
     report = {}
+    adapters = ADAPTERS if adapters is None else adapters
 
-    for key, adapter in ADAPTERS.items():
+    for key, adapter in adapters.items():
         # An adapter with no `detect` names no directory to walk - the
         # handpicked pseudo-adapter (ADR-0008) is one, and `home / ""` is
         # $HOME, so walking it reported every dotfile in the user's home as a
@@ -155,11 +156,11 @@ def inspect(home: pathlib.Path = HOME, platform: str = None) -> dict:
         unknown, declined = [], []
         if state == "dir":
             names, why = _entries(root)
-            declared = _declared_under(root, home)
+            declared = _declared_under(root, home, adapters)
             unknown = sorted(name for name in names
                              if not _is_known(name, adapter.known_entries)
                              and name not in declared)
-            declined = capture.would_decline(adapter, home)
+            declined = setup.would_decline(adapter, home)
 
         report[key] = {
             "name": adapter.name,

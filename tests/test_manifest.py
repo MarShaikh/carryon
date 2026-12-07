@@ -14,7 +14,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, authentication, entries, status  # noqa: E402
+from carryon import archive, entries, status  # noqa: E402
+from carryon import stored_setup as ss  # noqa: E402
 from carryon import manifest as mf  # noqa: E402
 from carryon.model import Excluded  # noqa: E402
 
@@ -67,10 +68,10 @@ def test_a_document_carryon_did_not_write_is_refused_by_name(document, named):
     assert named in out
 
 
-def test_a_setup_with_no_manifest_says_so(tmp_path):
-    out = mf.read(tmp_path)
+def test_a_setup_with_no_manifest_says_so():
+    out = mf.read({"claude/settings.json": b"{}"})
     assert isinstance(out, str)
-    assert "MANIFEST.json will not read" in out
+    assert "MANIFEST.json is missing" in out
 
 
 def test_a_partial_push_replaces_only_the_categories_it_carried():
@@ -159,10 +160,8 @@ def test_an_empty_setup_stamp_vouches_for_nothing():
     assert "empty 'stamp'" in index.refused[0].why
 
     assert archive.read_stamp(archive.stamp_bytes("p", "")) is None
-    assert authentication._stale_stamp({"pushed_at": "p", "stamp": ""},
-                                       entries.SetupEntry("p", ""))
-    assert not authentication._stale_stamp({"pushed_at": "p", "stamp": "s"},
-                                           entries.SetupEntry("p", "s"))
+    assert ss.stale("", entries.SetupEntry("p", ""))
+    assert not ss.stale("s", entries.SetupEntry("p", "s"))
 
 
 @pytest.mark.parametrize("stored,indexed,stale", [
@@ -170,5 +169,4 @@ def test_an_empty_setup_stamp_vouches_for_nothing():
 def test_a_stamp_that_is_not_ascii_is_compared_not_raised_on(stored, indexed, stale):
     """Both stamps are read from the Archive, and any JSON string reads: compare_digest raises
     TypeError on a str that is not ASCII, which would end a pull with a traceback."""
-    assert authentication._stale_stamp({"pushed_at": "p", "stamp": stored},
-                                       entries.SetupEntry("p", indexed)) is stale
+    assert ss.stale(stored, entries.SetupEntry("p", indexed)) is stale

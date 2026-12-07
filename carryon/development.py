@@ -64,7 +64,7 @@ WHAT = "development artifact"
 WHY = "a Setup leaves tests and caches behind"
 
 
-def workshop_prefix(rel: pathlib.PurePath):
+def workshop_prefix(rel: pathlib.PurePath) -> pathlib.PurePath | None:
     """The top-most Development artifact directory on the way to `rel`, or
     None when nothing on that path is one.
 

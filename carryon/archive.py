@@ -10,8 +10,9 @@ current, because a versioned Destination keeps every Setup it ever held and all 
 import json
 import secrets
 import string
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Final, Literal
 
 from carryon import crypto, tars
@@ -309,17 +310,15 @@ def _get(dest: Destination, master_key: bytes, object_key: object, label: str) -
 
 # --- Setups ------------------------------------------------------------------------------------
 
-def put_setup(dest: Destination, master_key: bytes, machine: str, local_dir: Path | str) -> None:
-    """Seal the staged Setup tree as one object (ADR-0014)."""
-    root = Path(local_dir)
-    entries = [(path.relative_to(root).as_posix(), path.read_bytes())
-               for path in sorted(root.rglob("*")) if path.is_file() and not path.is_symlink()]
-    sealed = crypto.seal(tars.pack(entries), master_key, setup_label(machine))
+def put_setup(dest: Destination, master_key: bytes, machine: str,
+              files: Mapping[str, bytes]) -> None:
+    """Seal a Setup's files as one object (ADR-0014)."""
+    sealed = crypto.seal(tars.pack(sorted(files.items())), master_key, setup_label(machine))
     dest.write(setup_key(machine), sealed)
 
 
-def get_setup(dest: Destination, master_key: bytes, machine: str, local_dir: Path | str) -> None:
-    """Unseal a machine's Setup into `local_dir`, or ObjectRefused / SetupMissing."""
+def get_setup(dest: Destination, master_key: bytes, machine: str) -> dict[str, bytes]:
+    """A machine's Setup files by path, or ObjectRefused / SetupMissing."""
     named = f"machine '{printable(machine)}'"
     try:
         blob = dest.read(setup_key(machine))
@@ -336,11 +335,8 @@ def get_setup(dest: Destination, master_key: bytes, machine: str, local_dir: Pat
         raise ObjectRefused(f"the stored Setup for {named} failed its integrity check ({exc}). "
                             "The key is right, so it was changed or damaged at the Destination; "
                             "nothing was restored from it.") from exc
-    try:
-        _ = tars.unpack_into(tar_bytes, local_dir, what=setup_key(machine))
-    except (ValueError, OSError) as exc:
-        raise ObjectRefused(f"the stored Setup for {named} could not be laid out for reading: "
-                            f"{exc}") from exc
+    return {PurePosixPath(name).as_posix(): data
+            for name, data in tars.tar_members(tar_bytes, what=setup_key(machine))}
 
 
 def stamp_bytes(pushed_at: str, stamp: str) -> bytes:

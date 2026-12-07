@@ -25,6 +25,7 @@ from carryon.manifest import to_json  # noqa: E402
 from carryon import capture, config, development, layout, sync  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
+from tests import capturing  # noqa: E402
 
 # The jwt.io example token: {"alg":"HS256"} over {"sub":"1234567890"}, the most
 # published dummy credential there is, and the one that refused the first push
@@ -54,16 +55,15 @@ def build_home(tmp_path) -> pathlib.Path:
 
 
 def run(home, out, **kw):
-    code, typed = capture.run(out=out, dry=False, home=home, **kw)
-    return code, to_json(typed)  # as MANIFEST.json holds it
+    code, typed = capturing.run(out=out, dry=False, home=home, **kw)
+    return code, typed and to_json(typed)  # as MANIFEST.json holds it
 
 
 def with_config(home, **cfg_kw):
-    """Capture through the EFFECTIVE registry - excludes applied, handpicked
-    paths added - which is the registry push and capture both read."""
-    cfg = Config.default()
-    cfg = dataclasses.replace(cfg, **cfg_kw)
-    return sync._swapped_registry(sync._effective_adapters(cfg, home))
+    """The EFFECTIVE Adapters - excludes applied, handpicked paths added - which is what push
+    and capture both read."""
+    cfg = dataclasses.replace(Config.default(), **cfg_kw)
+    return sync._effective_adapters(cfg, home)
 
 
 # --- the rule itself --------------------------------------------------------
@@ -153,8 +153,7 @@ def test_a_handpicked_tree_keeps_the_tests_inside_it(tmp_path):
     (tool / "conf.json").write_text("{}")
     out = tmp_path / "setup"
 
-    with with_config(home, carry=["~/.mytool"]):
-        code, _ = run(home, out)
+    code, _ = run(home, out, adapters=with_config(home, carry=["~/.mytool"]))
 
     assert code == 0
     assert (out / "handpicked/.mytool/tests/test_it.py").exists(), \
@@ -170,8 +169,7 @@ def test_a_handpicked_path_that_is_itself_a_test_tree_is_carried_as_named(
     (tool / "test_it.py").write_text("assert True\n")
     out = tmp_path / "setup"
 
-    with with_config(home, carry=["~/.mytool/tests"]):
-        code, _ = run(home, out)
+    code, _ = run(home, out, adapters=with_config(home, carry=["~/.mytool/tests"]))
 
     assert code == 0
     assert (out / "handpicked/.mytool/tests/test_it.py").exists()

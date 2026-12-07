@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import capture, config  # noqa: E402
+from carryon import config, setup  # noqa: E402
 from carryon.model import (  # noqa: E402
     CAPABILITY, CONFIG, Adapter, Config, File, Tree, apply_excludes, dump_config, parse_config,
 )
@@ -181,8 +181,9 @@ def test_handpicked_paths_feed_the_credential_scanner(tmp_path):
     (home / ".mytool" / "creds").write_text("sk-ant-api03-PLANTEDPLANTEDPLANTEDPLANTED")
 
     adapter = config.user_adapter(carrying("~/.mytool"), home)
-    cap = capture.Capture(tmp_path / "out", dry=False, home=home)
-    entry = capture._capture_agent(cap, adapter, {CONFIG})
+    collected = setup.collect(home, {adapter.key: adapter}, {CONFIG})
 
-    assert cap.findings, "a credential in a handpicked path must be caught"
-    assert entry.items, "the engine must have actually visited the path"
+    assert isinstance(collected, setup.Collected)
+    assert collected.findings, "a credential in a handpicked path must be caught"
+    assert collected.manifest.agents[adapter.key].items, \
+        "the engine must have actually visited the path"

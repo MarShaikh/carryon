@@ -36,9 +36,9 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state  # noqa: E402
-from carryon import tars  # noqa: E402
+from carryon import setup, setup_legs, tars  # noqa: E402
 from carryon import fs  # noqa: E402
-from carryon import (archive, config, crypto, destinations,  # noqa: E402
+from carryon import (archive, config, destinations,  # noqa: E402
                      keyring, manifest, rekey, restore, sync)
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (SETUP_CATEGORIES,  # noqa: E402
@@ -585,36 +585,9 @@ def test_state_nested_past_the_recursion_limit_is_nothing_seen_yet(
 # --- 5. the walk in archive that followed a link -----------------------------
 
 
-def packed_members(tmp_path, tree) -> list:
-    """The member names `put_setup` actually publishes for `tree`.
-
-    The sibling walk `tree_hash` is measured against used to be
-    `archive.setup_tree_manifest`, a function that returned the names. ADR-0014
-    deleted it along with the MAC it fed, and the walk it held moved inline
-    into `put_setup` - so the only way left to ask what that walk excluded is
-    to seal a tree and read the members back. Which is the better question
-    anyway: what matters is what leaves the machine, not what an intermediate
-    helper listed.
-    """
-    dest = destinations.from_spec(str(tmp_path / "drift-archive"),
-                                  tmp_path / "drift-home")
-    archive.put_setup(dest, bytes(range(32)), "drift", tree)
-    blob = dest.read(archive.setup_key("drift"))
-    plain = crypto.unseal(blob, bytes(range(32)),
-                          archive.setup_label("drift"))
-    return sorted(name for name, _data in tars.tar_members(plain))
-
-
 def test_tree_hash_does_not_follow_a_symlink(tmp_path):
-    """put_setup walks a tree with `p.is_file() and not p.is_symlink()`;
-    tree_hash walks the same shape of tree with is_file() alone, and
-    is_file() follows.
-
-    It has no caller in carryon today, which is the reason to fix it rather
-    than leave it: a link-following walk sitting in the module whose whole
-    rule is that nothing found on a Destination is followed (ADR-0009) gets
-    adopted eventually, and the sibling three functions up is the rule.
-    """
+    """tree_hash walks with is_file(), and is_file() follows: a link-following walk in the
+    module whose rule is that nothing found on a Destination is followed (ADR-0009)."""
     secret = tmp_path / "secret.txt"
     secret.write_text("PRIVATE-KEY-BODY-INVENTED-FOR-THIS-TEST\n")
 
@@ -628,9 +601,7 @@ def test_tree_hash_does_not_follow_a_symlink(tmp_path):
     (linked / "stolen.txt").symlink_to(secret)
 
     assert tars.tree_hash(linked) == tars.tree_hash(plain), \
-        "tree_hash read through a symlink the sibling walk excludes"
-    assert packed_members(tmp_path, linked) == ["main.jsonl"], \
-        "the sibling walk this one is measured against has drifted"
+        "tree_hash read through a symlink"
 
 
 def test_tree_hash_does_not_read_through_a_link_to_an_unreadable_file(
@@ -770,16 +741,11 @@ def test_a_full_push_renders_a_manifest_it_cannot_encode(tmp_path):
     """The owned call site, driven directly: the full push re-renders
     RESTORE.md from the neutralised manifest, and neutralising rewrites the
     home without asking whether what is left can be written."""
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    (staging / "MANIFEST.json").write_text("{}")
-    (staging / "RESTORE.md").write_text("")
     manifest = fresh_manifest(str(tmp_path / "dotfiles" / "caf\udce9"))
 
-    sync._neutralise_staged_setup(staging, manifest, tmp_path)
+    sealed = setup_legs._sealable(setup.Collected(manifest), tmp_path)
 
-    assert (staging / "RESTORE.md").read_text(), \
-        "the push wrote no RESTORE.md"
+    assert sealed.files["RESTORE.md"], "the push wrote no RESTORE.md"
 
 
 # --- 7. the high-water mark's own read ---------------------------------------

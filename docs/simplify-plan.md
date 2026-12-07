@@ -254,7 +254,10 @@ landed before the first published version (#30). So these go:
 | `discovery.py` | the two layouts read as `Tree`s; what could not be carried | 265 |
 | `history.py` | members, the verification rule, `verdict`, land | 290 |
 | `history_legs.py` | the History half of push and pull, and its report lines | 340 |
-| `setup.py` | collect, restore, capture | 400 |
+| `setup.py` | this machine's Setup read into memory, fail-closed; its digest | 330 |
+| `setup_legs.py` | the Setup half of push and pull | 275 |
+| `stored_setup.py` | which stored Setup a pull uses, and where each item lands | 210 |
+| `capture.py`, `restore.py` | `carryon capture`, the Setup report, RESTORE.md | 240 |
 | `report.py` | `Outcome` union, render | 150 |
 | `lock.py` | the Archive lock, as a context manager typed on `Wait \| NoWait` | 60 |
 | `hooks.py` | install/uninstall, session-end job, session-start line | 250 |
@@ -352,8 +355,14 @@ parsers. Tests on wording and on private functions go.
      not write refuses the Setup, or the partial push, by name. The Setup
      freshness check is "stamp matches Index". The legacy readers go
      (abstraction 15).
-   - 4b: `setup.py`, the capture and restore engine over the typed
-     `Manifest`, with adapters passed explicitly (`_swapped_registry` goes).
+   - 4b: the capture and restore engine over the typed `Manifest`, with
+     adapters passed explicitly (`_swapped_registry` and the re-export shims
+     go). A Setup is collected into memory and sealed from there: nothing is
+     staged on disk in the clear, and a pull reads the sealed tar as a map of
+     files rather than unpacking it. Four modules rather than one, since one
+     does not fit the 400-line cap: `setup.py` (collect), `setup_legs.py`
+     (push and pull), `stored_setup.py` (the pull's input rules), `capture.py`
+     (the command and the report).
 5. **Commands.** init, join, recover, pair, status, resolve, handover, doctor,
    hooks, cli, and `report.py` for what they print. The ratchet then covers
    the whole package.

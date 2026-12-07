@@ -11,7 +11,7 @@ a status neither overwrites nor authorises.
 The rules are the ones push and pull already ask, borrowed rather than
 restated: the tree hash says whether a Session or a project differs at all,
 `_behind_by_index` says when the Archive's main Transcript is longer or forked,
-the Bases say which side of a project moved, and `_choose_setup_source` says
+the Bases say which side of a project moved, and `stored_setup.choose` says
 whose Setup a pull would lay down.
 """
 
@@ -22,9 +22,9 @@ import hashlib
 import pathlib
 import re
 
-from . import archive, discovery, history, hooks, resolve, setup_mark, state
+from . import archive, discovery, history, hooks, resolve, setup, state
 from .text import printable
-from .stored_setup import _choose_setup_source, _setup_catalogue
+from .stored_setup import catalogue, choose
 from .sync import _effective_adapters, _open_destination, _require_master
 
 PUSH, PULL = "push", "pull"
@@ -287,7 +287,7 @@ def _filed(index, found, home) -> tuple:
 
 def _setup(dest, index, home, effective, mark) -> tuple:
     """(lines, the machine whose newer Setup a pull would bring, or None)."""
-    here = setup_mark.digest_here(home, effective)
+    here = setup.digest_here(home, effective)
     lines, newer_from = [], None
     if here is None:
         # A pull does not capture this machine, so a refusal here does not
@@ -299,11 +299,12 @@ def _setup(dest, index, home, effective, mark) -> tuple:
     if mark is None:
         return lines, None
     changed_here = here is not None and here != mark.digest
-    setups, _unusable = _setup_catalogue(dest, index)
-    source, _ignored = _choose_setup_source(setups)
-    if source is not None and setups[source].stamp != mark.stamp:
+    setups, _unusable = catalogue(dest, index)
+    source, _ignored = choose(setups)
+    entry = setups.get(source or "")
+    if source is not None and entry is not None and entry.stamp != mark.stamp:
         line = (f"Setup: {printable(source)} pushed changes "
-                f"({_when(setups[source].pushed_at)}) - run "
+                f"({_when(entry.pushed_at)}) - run "
                 "`carryon pull --apply` to bring them here")
         if changed_here:
             line += ("; it replaces the changes made here, after backing "

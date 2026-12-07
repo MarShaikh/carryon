@@ -172,12 +172,10 @@ def _manifest(loaded: object) -> Manifest:
                     {key: _agent(a) for key, a in agents.items()})
 
 
-def read(root: Path) -> Manifest | str:
-    try:
-        raw = (root / "MANIFEST.json").read_bytes()
-    except OSError as exc:
-        return f"MANIFEST.json will not read ({exc.strerror or exc})"
-    return parse(raw)
+def read(files: Mapping[str, bytes]) -> Manifest | str:
+    """The Manifest among a Setup's files, or why there is none carryon can use."""
+    raw = files.get("MANIFEST.json")
+    return "MANIFEST.json is missing" if raw is None else parse(raw)
 
 
 # --- changing one ------------------------------------------------------------

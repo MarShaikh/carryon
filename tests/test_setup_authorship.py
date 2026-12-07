@@ -40,7 +40,6 @@ other Setup-half suites.
 
 import json
 import pathlib
-import shutil
 import sys
 
 import pytest
@@ -48,6 +47,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, destinations, keyring, sync  # noqa: E402
+from carryon import stored_setup as ss  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_SETTINGS, SETUP_CATEGORIES, author_setup,
     build_home_a, build_home_b, file_keyring, item, link_home, manifest, ns,
@@ -274,7 +274,7 @@ def test_the_catalogue_reports_the_time_the_index_vouches_for(paired, capsys):
     dest = destinations.from_spec(paired.dest_spec, paired.home_b)
     index = archive.load_index(dest, keyring.fetch_master(home=paired.home_b))
 
-    setups, _ = sync._setup_catalogue(dest, index)
+    setups, _ = ss.catalogue(dest, index)
 
     assert setups["machine-a"].pushed_at == \
         index.setups["machine-a"].pushed_at
@@ -381,4 +381,4 @@ def test_an_unvouched_setup_never_wins():
     """
     setups = {"laptop": None}  # in the Archive, and no Index entry names it
 
-    assert sync._choose_setup_source(setups) == (None, ["laptop"])
+    assert ss.choose(setups) == (None, ["laptop"])

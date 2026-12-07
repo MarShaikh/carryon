@@ -27,9 +27,11 @@ Every home here is synthetic, the OS keychain is forced to the fallback file,
 and the "secret" planted in the victim's home is invented text.
 """
 
+import io
 import json
 import pathlib
 import sys
+import tarfile
 
 import pytest
 
@@ -37,7 +39,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from tests.hostile_archive import record_revision  # noqa: E402
 from carryon import state  # noqa: E402
-from carryon import config, destinations, rekey, sync  # noqa: E402
+from carryon import archive, config, crypto, destinations, keyring, rekey, sync  # noqa: E402
+from carryon import stored_setup as ss  # noqa: E402
+from carryon.model import SETUP_CATEGORIES, machine_name_refusal  # noqa: E402
 from carryon import manifest as mf  # noqa: E402
 from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
@@ -369,7 +373,7 @@ def test_a_newer_unvouched_setup_is_ignored_not_chosen(paired):
     vouched one."""
     setups = {"machine-a": SetupEntry("2026-01-01T00:00:00Z", "stamp"),
               "machine-b": None}  # unvouched: no Index entry, whatever it claims
-    assert sync._choose_setup_source(setups) == ("machine-a", ["machine-b"])
+    assert ss.choose(setups) == ("machine-a", ["machine-b"])
 
 
 # --- src: what a stored MANIFEST is allowed to name --------------------------
@@ -459,27 +463,25 @@ def test_force_still_writes_through_a_dotfiles_link_for_a_declared_path(
     assert (dotfiles / "CLAUDE.md").read_text() == GOOD_CLAUDE_MD
 
 
-def test_a_symlink_inside_a_stored_tree_item_is_not_read_through(
-        tmp_path, paired):
-    """A tree item is expanded with rglob into per-file writes, and the
-    containment check ran on the item's root only. A link among the members
-    is read through even though the root validated."""
-    staging = tmp_path / "staging"
-    (staging / "claude" / "commands").mkdir(parents=True)
-    (staging / "claude" / "commands" / "ship.md").write_text(GOOD_COMMAND)
-    (staging / "claude" / "commands" / "pwn.md").symlink_to(
-        paired.home_b / ".ssh" / "id_ed25519")
-    doc = manifest([item(".claude/commands", "claude/commands", kind="tree")])
+def test_a_link_member_of_a_stored_setup_is_never_read(paired):
+    """A sealed tar can hold a symbolic-link member naming any path on the pulling machine.
+    A Setup is read as its ordinary files only, so a link is neither followed nor restored,
+    and the honest member beside it still moves."""
+    honest = GOOD_COMMAND.encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        link = tarfile.TarInfo("claude/commands/pwn.md")
+        link.type, link.linkname = tarfile.SYMTYPE, str(paired.home_b / ".ssh" / "id_ed25519")
+        tar.addfile(link)
+        ship = tarfile.TarInfo("claude/commands/ship.md")
+        ship.size = len(honest)
+        tar.addfile(ship, io.BytesIO(honest))
+    dest = destinations.from_spec(paired.dest_spec, paired.home_b)
+    master = keyring.fetch_master(home=paired.home_b)
+    dest.write(archive.setup_key("machine-a"),
+               crypto.seal(buffer.getvalue(), master, archive.setup_label("machine-a")))
 
-    cfg = config.load(paired.home_b)
-    declared = sync._declared_paths(
-        sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
-
-    sources = [str(src) for _, src in writes]
-    assert not any("pwn.md" in s for s in sources), \
-        "a symlinked member of a tree item was read through"
-    assert any("ship.md" in s for s in sources), "the honest member still moves"
+    assert archive.get_setup(dest, master, "machine-a") == {"claude/commands/ship.md": honest}
 
 
 def test_a_missing_packed_file_is_named_rather_than_silently_dropped(
@@ -570,9 +572,9 @@ def test_a_setup_named_dot_does_not_enter_the_catalogue(paired):
     name - is meaningless now that a Setup IS one object, and the shape half
     is the whole of what a name has to pass.
     """
-    assert sync._machine_name_refusal(".") is not None
-    assert sync._machine_name_refusal("..") is not None
-    assert sync._machine_name_refusal("machine-a") is None
+    assert machine_name_refusal(".") is not None
+    assert machine_name_refusal("..") is not None
+    assert machine_name_refusal("machine-a") is None
 
 
 def test_every_manifest_item_is_either_written_or_refused(tmp_path, paired):
@@ -581,19 +583,16 @@ def test_every_manifest_item_is_either_written_or_refused(tmp_path, paired):
     missing a file. Three items, three fates - a file the Destination
     deleted, a tree it emptied, and an honest file - and the two lists must
     account for all three."""
-    staging = tmp_path / "staging-accounting"
-    (staging / "claude" / "commands").mkdir(parents=True)
-    (staging / "claude" / "settings.json").write_text(GOOD_SETTINGS)
+    stored = {"claude/settings.json": GOOD_SETTINGS.encode()}
     doc = manifest([
         item(".claude/settings.json", "claude/settings.json"),
         item(".claude/CLAUDE.md", "claude/CLAUDE.md"),       # never stored
         item(".claude/commands", "claude/commands", kind="tree"),  # emptied
     ])
 
-    cfg = config.load(paired.home_b)
-    declared = sync._declared_paths(
-        sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
+    adapters = sync._effective_adapters(config.load(paired.home_b), paired.home_b)
+    writes, refused = ss.writes(mf.parse(json.dumps(doc).encode()), stored,
+                                          paired.home_b, adapters, SETUP_CATEGORIES)
 
     assert len(writes) == 1
     assert len(refused) == 2, (
@@ -709,7 +708,7 @@ def test_a_home_in_the_middle_of_a_value_is_neutralised(tmp_path):
     home = tmp_path / "home_g"
     home.mkdir()
     value = f"shipping -> {home}/dotfiles/skills/shipping (dotfiles)"
-    assert str(home) not in sync._canon_home(value, home)
+    assert str(home) not in rekey.canon_path(value, home)
 
 
 def test_a_captured_files_content_names_no_home(tmp_path, capsys):

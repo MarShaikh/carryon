@@ -33,8 +33,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, destinations, sync  # noqa: E402
-from carryon import manifest as mf  # noqa: E402
+from carryon import archive, destinations, sync  # noqa: E402
+from carryon import stored_setup as ss  # noqa: E402
 from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_CLAUDE_MD, GOOD_COMMAND, GOOD_SETTINGS, SECRET,
@@ -412,7 +412,7 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
     """The fold itself, stated directly, because the pull above reaches it
     only as the reason a particular refusal happens rather than another.
 
-    What this pins is `_vouched_machines`, not a safety property - see the
+    What this pins is `stored_setup._vouched`, not a safety property - see the
     note above. It is kept so that removing the fold is a decision someone
     makes on purpose, with a test to change, rather than a branch that
     quietly stops being taken.
@@ -423,7 +423,7 @@ def test_the_catalogue_vouches_for_a_case_variant_of_a_known_machine(paired):
     entry = SetupEntry("2026-01-01T00:00:00Z", "stamp")
     index = archive.Index(setups={"machine-a": entry})
 
-    catalogue, _refused = sync._setup_catalogue(dest, index)
+    catalogue, _refused = ss.catalogue(dest, index)
 
     assert catalogue["MACHINE-A"] is entry, \
         "the fold did not vouch for the name with the entry it matched"
@@ -442,7 +442,7 @@ def test_an_exactly_named_setup_still_beats_a_case_variant_of_it():
     Stated against the rule rather than through a Destination, because
     whether a filesystem can hold both spellings at once is the filesystem's
     decision, and this machine's answer is not the interesting one."""
-    assert sync._vouched_machines(VOUCHING_INDEX, {"machine-a", "MACHINE-A"}) \
+    assert ss._vouched(VOUCHING_INDEX, {"machine-a", "MACHINE-A"}) \
         == {"machine-a": "machine-a"}
 
 
@@ -450,37 +450,7 @@ def test_two_case_variants_and_no_exact_name_vouch_for_neither():
     """Ambiguity is not vouching. Two directories folding to one Index entry
     with nothing named exactly means carryon cannot say which one the key
     holder wrote, and guessing is what the vouched flag exists to avoid."""
-    assert sync._vouched_machines(VOUCHING_INDEX,
-                                  {"MACHINE-A", "Machine-A"}) == {}
-
-
-# --- a member of a stored tree that produces neither a write nor a refusal ---
-
-
-def test_a_symlinked_directory_member_of_a_stored_tree_is_named(tmp_path,
-                                                                paired):
-    """_tree_members filters with `not p.is_dir()`, which follows a symlink,
-    so a linked DIRECTORY member is dropped before the is_symlink() refusal
-    beside it can see it: no write, no refusal, no report line. That is the
-    silent drop _setup_writes' docstring rules out."""
-    staging = tmp_path / "staging"
-    (staging / "claude" / "commands").mkdir(parents=True)
-    (staging / "claude" / "commands" / "ship.md").write_text(GOOD_COMMAND)
-    (staging / "claude" / "commands" / "pwn").symlink_to(
-        paired.home_b / ".ssh")
-    doc = manifest([item(".claude/commands", "claude/commands", kind="tree")])
-
-    cfg = config.load(paired.home_b)
-    declared = sync._declared_paths(
-        sync._effective_adapters(cfg, paired.home_b))
-    writes, refused = sync._setup_writes(mf.parse(json.dumps(doc).encode()), staging, paired.home_b, declared)
-
-    sources = [str(src) for _, src in writes]
-    assert not any("id_ed25519" in s for s in sources), \
-        "a linked directory member was read through"
-    assert any("pwn" in label for label, _ in refused), \
-        "a linked directory member was dropped with no line to show for it"
-    assert any("ship.md" in s for s in sources), "the honest member still moves"
+    assert ss._vouched(VOUCHING_INDEX, {"MACHINE-A", "Machine-A"}) == {}
 
 
 # --- the report line is the control, end to end ------------------------------
