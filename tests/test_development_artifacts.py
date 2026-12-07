@@ -219,9 +219,9 @@ def test_a_decline_is_not_layout_drift(tmp_path):
 
     report = layout.inspect(home, platform="darwin")
 
-    assert "tests" not in report["claude-code"]["unknown"]
+    assert "tests" not in report["claude-code"].unknown
     assert any("tests" in str(entry)
-               for entry in report["claude-code"]["declined"]), \
+               for entry in report["claude-code"].declined), \
         "doctor has nothing to say about what a capture would leave out"
 
 

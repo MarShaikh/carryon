@@ -79,7 +79,7 @@ def ask(question: str, default: str | None = None) -> str:
     while True:
         answer = _next(_read_line, prompt).strip()
         if "\x00" in answer:
-            # The same rule cli._spelling applies to an argument: a NUL is
+            # The same rule arguments.spelling applies to an argument: a NUL is
             # not part of any name, a terminal can produce one (Ctrl-@),
             # and stored now it is a ValueError out of a later command with
             # nothing connecting it to the answer that caused it.

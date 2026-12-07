@@ -153,7 +153,7 @@ def test_a_typed_spec_reaches_init_like_a_dest_argument(tmp_path, monkeypatch,
 
 def test_a_typed_spec_with_a_nul_is_refused_at_the_question(tmp_path,
                                                             monkeypatch):
-    """The same rule cli._spelling applies to --dest, asked at this door:
+    """The same rule arguments.spelling applies to --dest, asked at this door:
     a NUL stored now is a ValueError out of a push two commands later."""
     home = tmp_path / "home"
     home.mkdir()

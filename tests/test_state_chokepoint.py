@@ -978,7 +978,7 @@ ALLOWED_REMOVALS = {
     ("keyring.py", "forget_master"): (
         "the fallback master key, which is the whole of what that command "
         "was asked to do", ("unlink",)),
-    ("resolve.py", "run"): (
+    ("resolve.py", "_resolve"): (
         "the Archive's copy a pull filed under ~/.carryon/conflicts/, removed "
         "only once the user has named its path and said they merged it "
         "(ADR-0002, amendment of 2026-10-17) - carryon's own state, never a "

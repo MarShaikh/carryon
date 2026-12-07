@@ -74,55 +74,15 @@ precision = 1
 show_missing = true
 skip_covered = true
 
-# The gate: .github/gate.py runs ruff and pyright over the modules listed in
-# [tool.carryon.gate], and fails any of them over the line limit. A module joins
-# the list once it passes, and never leaves it. See docs/simplify-plan.md.
+# The gate: .github/gate.py runs ruff and pyright over every module of each package in
+# [tool.carryon.gate] and the scripts it lists, and fails any of them over the line limit.
+# See docs/simplify-plan.md.
 [tool.carryon.gate]
 max-lines = 400
+packages = ["carryon"]
 paths = [
     ".github/gate.py",
     ".github/scope.py",
-    "carryon/__init__.py",
-    "carryon/adapters.py",
-    "carryon/archive.py",
-    "carryon/capture.py",
-    "carryon/choosing.py",
-    "carryon/commands/__init__.py",
-    "carryon/commands/common.py",
-    "carryon/commands/init.py",
-    "carryon/commands/pair.py",
-    "carryon/commands/pull.py",
-    "carryon/commands/push.py",
-    "carryon/config.py",
-    "carryon/crypto.py",
-    "carryon/destinations/__init__.py",
-    "carryon/destinations/base.py",
-    "carryon/destinations/directory.py",
-    "carryon/destinations/git_repo.py",
-    "carryon/destinations/providers.py",
-    "carryon/destinations/rclone_remote.py",
-    "carryon/destinations/rclone_setup.py",
-    "carryon/development.py",
-    "carryon/discovery.py",
-    "carryon/entries.py",
-    "carryon/fs.py",
-    "carryon/history.py",
-    "carryon/history_legs.py",
-    "carryon/keyring.py",
-    "carryon/lock.py",
-    "carryon/manifest.py",
-    "carryon/model.py",
-    "carryon/pairing.py",
-    "carryon/prompting.py",
-    "carryon/rekey.py",
-    "carryon/restore.py",
-    "carryon/secrets.py",
-    "carryon/setup.py",
-    "carryon/setup_legs.py",
-    "carryon/state.py",
-    "carryon/stored_setup.py",
-    "carryon/tars.py",
-    "carryon/text.py",
 ]
 
 [tool.ruff]

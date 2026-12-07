@@ -59,7 +59,7 @@ def choose_destination(candidates: Sequence[tuple[str, str]]) -> str:
         return (url if url.startswith(("git:", "git@", "ssh://"))
                 or url.endswith(".git") else "git:" + url)
     if picked == len(options) - 1:
-        # `ask` refuses a NUL the way cli._spelling refuses one in --dest,
+        # `ask` refuses a NUL the way arguments.spelling refuses one in --dest,
         # so what comes back is storable; what it MEANS is from_spec's,
         # asked by init before anything is minted.
         return prompting.ask(f"Destination spec ({SPEC_FORMS})")

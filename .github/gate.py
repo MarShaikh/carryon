@@ -1,7 +1,9 @@
-"""Run the lint gate over the paths listed in pyproject.toml's [tool.carryon.gate].
+"""Run the lint gate over pyproject.toml's [tool.carryon.gate]: every module of each package
+it names, and the scripts it lists.
 
-A path on the list must be at most max-lines long, carry no per-line escape,
-and pass `ruff check --ignore-noqa` and pyright strict. The list only grows.
+Each one must be at most max-lines long, carry no per-line escape, and pass
+`ruff check --ignore-noqa` and pyright strict. A package is gated whole, so a module added to
+it is gated without anyone listing it.
 """
 
 import pathlib
@@ -28,7 +30,8 @@ def problems(path: pathlib.Path, max_lines: int) -> list[str]:
 def main() -> int:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     gate = pyproject["tool"]["carryon"]["gate"]
-    paths = [ROOT / p for p in gate["paths"]]
+    modules = {m for package in gate["packages"] for m in (ROOT / package).rglob("*.py")}
+    paths = sorted(modules | {ROOT / p for p in gate["paths"]})
     found = [line for p in paths for line in problems(p, gate["max-lines"])]
     for line in found:
         print(line)

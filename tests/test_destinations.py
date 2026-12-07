@@ -456,7 +456,7 @@ def test_a_directory_spec_that_names_no_absolute_root_is_refused(spec, tmp_path)
 def test_a_tilde_spec_with_a_doubled_slash_stays_inside_the_home(tmp_path):
     """`Path('/home/me') / '/etc'` is '/etc', so '~//etc' left the home.
 
-    cli._expanded lstrips for exactly this reason, two modules over and in the
+    arguments.expanded lstrips for exactly this reason, two modules over and in the
     same command: `init --dest '~//etc'` stored the spec and every later push
     targeted /etc. Two doors in one package normalising '~' differently is the
     shape every one of these rounds has been about.

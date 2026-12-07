@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import cli, handover, rekey  # noqa: E402
+from carryon import cli, handover, handover_setup, rekey  # noqa: E402
 
 CODEX_UUID = "019e071a-0017-7801-a6d4-76ade61e0a1d"
 SECRET_WORDS = "the plum tree behind the shed"
@@ -80,7 +80,7 @@ def added(monkeypatch):
             return "already", "MCP server already exists in user config"
         calls[name] = spec
         return "added", ""
-    monkeypatch.setattr(handover, "_claude_mcp_add", fake)
+    monkeypatch.setattr(handover_setup, "_claude_mcp_add", fake)
     return calls
 
 
@@ -310,7 +310,7 @@ def test_agents_md_is_imported_into_a_new_claude_md(home, capsys):
     assert code == 0
     assert "now imports ~/.codex/AGENTS.md" in out
     assert (home / ".claude" / "CLAUDE.md").read_text() == \
-        handover.IMPORT_LINE + "\n"
+        handover_setup.IMPORT_LINE + "\n"
 
 
 def test_an_existing_claude_md_is_kept_and_imported_from_once(home, capsys):
@@ -319,10 +319,10 @@ def test_an_existing_claude_md_is_kept_and_imported_from_once(home, capsys):
     claude_md.write_text("# Mine\nNo emojis.")
     run(home, capsys)
     assert claude_md.read_text() == \
-        "# Mine\nNo emojis.\n\n" + handover.IMPORT_LINE + "\n"
+        "# Mine\nNo emojis.\n\n" + handover_setup.IMPORT_LINE + "\n"
     code, out = run(home, capsys)
     assert code == 0 and "already imports" in out
-    assert claude_md.read_text().count(handover.IMPORT_LINE) == 1
+    assert claude_md.read_text().count(handover_setup.IMPORT_LINE) == 1
 
 
 def test_a_dry_run_leaves_claude_md_alone(home, capsys):

@@ -39,224 +39,169 @@ root that is present but is not a directory is reported rather than counted
 as an agent with nothing unrecognised in it.
 """
 
-from __future__ import annotations
-
+import dataclasses
 import errno
 import fnmatch
-import os
-import pathlib
 import stat
 import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 
-from . import setup
-from .adapters import ADAPTERS
-from .text import printable
-
-HOME = pathlib.Path.home()  # goes when this module is rewritten (docs/simplify-plan.md)
-
-# Every name in this report comes off the user's filesystem, and the report
-# IS what doctor produces - so a filename holding a carriage return and a CSI
-# erase writes its own lines into it and blanks the ones above. Same rule and
-# same function as the Destination layer's, imported rather than copied: what
-# a name may do to a line it appears in does not depend on which walk found
-# it.
+from carryon import setup
+from carryon.adapters import ADAPTERS
+from carryon.model import Adapter
+from carryon.text import printable
 
 
-def _is_known(name: str, patterns) -> bool:
+@dataclass(frozen=True)
+class Agent:
+    """What doctor found for one installed agent."""
+
+    name: str
+    root: str
+    verified_against: str
+    platforms: tuple[str, ...]
+    platform_verified: bool
+    unknown: tuple[str, ...] = ()  # entries no adapter item or known entry accounts for
+    declined: tuple[str, ...] = ()  # Development artifacts a Setup leaves behind
+    unreadable: str = ""  # why this machine would not answer about the root; "" when it did
+    listed: bool = False  # the root was a directory and it listed
+
+
+def _is_known(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
 
 
-def _why(exc) -> str:
-    return getattr(exc, "strerror", None) or str(exc)
+def _why(exc: OSError | ValueError) -> str:
+    return (exc.strerror if isinstance(exc, OSError) else None) or str(exc)
 
 
-def _root_state(root) -> tuple:
-    """('absent'|'dir'|'other', why) for one agent's directory.
-
-    A link is followed, because an agent directory symlinked out of a
-    dotfiles repo is ordinary and is still that agent's directory. A link to
-    nothing is absent, which is what it means. A loop, a name this machine
-    cannot spell and a path it will not traverse are none of those: they are
-    the machine declining to answer, which is a finding rather than a reason
-    to leave the agent out of the report.
-    """
+def _root_state(root: Path) -> tuple[str, str]:
+    """('absent' | 'dir' | 'other', why). Not Path.exists(): it raises for most errnos."""
     try:
-        info = os.stat(str(root))
-    except OSError as exc:
-        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+        info = root.stat()
+    except (OSError, ValueError) as exc:  # ValueError: a NUL in the path, not a name at all
+        if isinstance(exc, OSError) and exc.errno in {errno.ENOENT, errno.ENOTDIR}:
             return "absent", ""
         return "other", f"this machine would not look at it ({_why(exc)})"
-    except ValueError as exc:      # a NUL in the path: not a name at all
-        return "other", f"this machine would not look at it ({exc})"
     if stat.S_ISDIR(info.st_mode):
         return "dir", ""
     return "other", "something that is not a directory stands here"
 
 
-def _entries(root) -> tuple:
-    """(names, why) for one agent directory - never an exception.
-
-    The names are whatever the filesystem holds, surrogates and all: what
-    cannot be spelled is escaped where it is printed, not dropped here, since
-    a name doctor declines to show is a layout change doctor did not report.
-    """
+def _entries(root: Path) -> tuple[list[str], str]:
     try:
         return sorted(entry.name for entry in root.iterdir()), ""
     except OSError as exc:
         return [], f"this machine would not list it ({_why(exc)})"
 
 
-def _declared_under(root: pathlib.Path, home: pathlib.Path, adapters) -> set:
-    """Top-level names under `root` that some adapter on this machine declares.
-
-    `known_entries` is the agent vendor's shape as an adapter records it, and a
-    handpicked path (ADR-0008) is not in it by construction: the user declared
-    that one, no adapter vouches for it, and the whole point is that carryon
-    has never heard of the tool. doctor called it "unrecognised" and then
-    printed "Nothing unrecognised is ever captured", which is false of exactly
-    that path - in the one command a user runs to find out whether something
-    is wrong.
-
-    Asked of the registry the caller has in place, so `cmd_doctor` swapping in
-    the effective one (excludes applied, handpicked added) is what makes the
-    answer match the Setup this machine actually produces.
-    """
-    declared = set()
-    for adapter in adapters.values():
-        for item in adapter.items:
-            try:
-                rel = (pathlib.Path(home) / item.src).relative_to(root)
-            except ValueError:
-                continue
-            if rel.parts:
-                declared.add(rel.parts[0])
+def _declared_under(root: Path, home: Path, adapters: Mapping[str, Adapter]) -> set[str]:
+    """The first component under `root` of every item any adapter declares."""
+    declared: set[str] = set()
+    for item in (i for a in adapters.values() for i in a.items):
+        try:
+            rel = (home / item.src).relative_to(root)
+        except ValueError:
+            continue
+        if rel.parts:
+            declared.add(rel.parts[0])
     return declared
 
 
-def inspect(home: pathlib.Path = HOME, platform: str = None, adapters=None) -> dict:
-    """Report unknown entries, platform coverage and anything unreadable."""
-    home = pathlib.Path(home)
-    platform = platform or sys.platform
-    report = {}
-    adapters = ADAPTERS if adapters is None else adapters
-
-    for key, adapter in adapters.items():
-        # An adapter with no `detect` names no directory to walk - the
-        # handpicked pseudo-adapter (ADR-0008) is one, and `home / ""` is
-        # $HOME, so walking it reported every dotfile in the user's home as a
-        # layout change the moment doctor started reading the effective
-        # registry. What its items say still counts, one loop down.
-        if not adapter.detect:
-            continue
-        root = home / adapter.detect
-        state, why = _root_state(root)
-        if state == "absent":
-            continue
-
-        unknown, declined = [], []
-        if state == "dir":
-            names, why = _entries(root)
-            declared = _declared_under(root, home, adapters)
-            unknown = sorted(name for name in names
-                             if not _is_known(name, adapter.known_entries)
-                             and name not in declared)
-            declined = setup.would_decline(adapter, home)
-
-        report[key] = {
-            "name": adapter.name,
-            "root": str(root),
-            "verified_against": adapter.verified_against,
-            "platforms": list(adapter.platforms),
-            "platform_verified": platform in adapter.platforms,
-            "unknown": unknown,
-            # What a capture would deliberately leave out of this agent's
-            # vouched trees (ADR-0013). Its own key, never folded into
-            # `unknown`: one is a surprise and the other is a decision.
-            "declined": declined,
-            # "" when the walk got a straight answer. Anything else is a
-            # sentence about why it did not, and it is drift of its own kind.
-            "unreadable": why,
-            "listed": state == "dir" and not why,
-        }
+def inspect(home: Path, platform: str | None = None,
+            adapters: Mapping[str, Adapter] | None = None) -> dict[str, Agent]:
+    """Each installed agent's layout, keyed like the adapters."""
+    home, platform = Path(home), platform or sys.platform
+    every = ADAPTERS if adapters is None else adapters
+    report: dict[str, Agent] = {}
+    for key, adapter in every.items():
+        agent = _agent(adapter, home, every, platform) if adapter.detect else None
+        if agent is not None:
+            report[key] = agent
     return report
 
 
-def format_report(report: dict, platform: str = None) -> str:
+def _agent(adapter: Adapter, home: Path, every: Mapping[str, Adapter],
+           platform: str) -> Agent | None:
+    root = home / adapter.detect
+    state, why = _root_state(root)
+    if state == "absent":
+        return None
+    agent = Agent(adapter.name, str(root), adapter.verified_against, tuple(adapter.platforms),
+                  platform in adapter.platforms, unreadable=why)
+    if state != "dir":
+        return agent
+    names, why = _entries(root)
+    declared = _declared_under(root, home, every)
+    return dataclasses.replace(
+        agent, unreadable=why, listed=not why,
+        unknown=tuple(n for n in names
+                      if not _is_known(n, adapter.known_entries) and n not in declared),
+        declined=tuple(setup.would_decline(adapter, home)))
+
+
+_DRIFT = (
+    "Unrecognised entries are not an error. They mean this agent has",
+    "something the adapter does not describe - usually a feature added",
+    "since it was written. Check whether it is worth carrying, then add",
+    "it to the adapter's items or exclude list so it stops being a",
+    "surprise. Nothing unrecognised is ever captured.",
+)
+_DECLINING = (
+    "",
+    "What is left behind is not a layout change and not a loss. A",
+    "Setup carries a capability, not what built it - the skill moves",
+    "and the test suite that proves it works stays, the same way an",
+    "exclude leaves something behind. It applies only to directories",
+    "an adapter declared for you; a path you named in `carry` is",
+    "carried as you named it.",
+)
+_BLOCKED = (
+    "",
+    "An unreadable path is not a layout change and not an error here.",
+    "It means this machine would not answer about somewhere an agent",
+    "keeps its data, so nothing below it was checked - and a push or a",
+    "pull will meet the same path. Fix the permissions, or the link,",
+    "before migrating.",
+)
+_PAD = " " * 23
+
+
+def format_report(report: Mapping[str, Agent], platform: str | None = None) -> str:
     platform = platform or sys.platform
     lines = [f"Layout check on {platform}", ""]
-
     if not report:
-        lines.append("  No supported agents found.")
-        return "\n".join(lines)
-
-    drifting = blocked = declining = False
-    for key, info in report.items():
-        lines.append(f"  {printable(info['name'])}  ({printable(key)})")
-        # Which directory was walked, said rather than implied: this report
-        # is about one machine's $HOME, and the reader has no other way to
-        # tell a doctor that found nothing from one that looked elsewhere.
-        lines.append(f"    directory        : {printable(info['root'])}")
-        lines.append("    verified against : "
-                     f"{printable(info['verified_against'])}")
-
-        if info["platform_verified"]:
-            lines.append(f"    platform         : {platform}, verified")
-        else:
-            drifting = True
-            lines.append(f"    platform         : {platform} - NOT verified "
-                         f"(adapter covers {', '.join(info['platforms'])})")
-
-        if info.get("unreadable"):
-            blocked = True
-            lines.append("    unreadable       : "
-                         f"{printable(info['unreadable'])}")
-        if info.get("listed", not info.get("unreadable")):
-            if info["unknown"]:
-                drifting = True
-                lines.append("    unrecognised     : "
-                             f"{len(info['unknown'])} entries")
-                for name in info["unknown"]:
-                    lines.append(f"                       {printable(name)}")
-            else:
-                lines.append("    unrecognised     : none")
-        # Only when there is something to say. A line reading "left behind:
-        # none" on every agent of every machine would train the eye past the
-        # one run where it is not none.
-        if info.get("declined"):
-            declining = True
-            lines.append("    left behind      : "
-                         f"{len(info['declined'])} development artifact(s)")
-            for path in info["declined"]:
-                lines.append(f"                       {printable(path)}")
-        lines.append("")
-
+        return "\n".join([*lines, "  No supported agents found."])
+    for key, agent in report.items():
+        lines += _agent_lines(key, agent, platform)
+    agents = report.values()
+    drifting = any(not a.platform_verified or (a.listed and a.unknown) for a in agents)
+    blocked = any(a.unreadable for a in agents)
     if drifting:
-        lines += [
-            "Unrecognised entries are not an error. They mean this agent has",
-            "something the adapter does not describe - usually a feature added",
-            "since it was written. Check whether it is worth carrying, then add",
-            "it to the adapter's items or exclude list so it stops being a",
-            "surprise. Nothing unrecognised is ever captured.",
-        ]
+        lines += _DRIFT
     elif not blocked:
         lines.append("Everything on disk is accounted for by an adapter.")
-    if declining:
-        lines += [
-            "",
-            "What is left behind is not a layout change and not a loss. A",
-            "Setup carries a capability, not what built it - the skill moves",
-            "and the test suite that proves it works stays, the same way an",
-            "exclude leaves something behind. It applies only to directories",
-            "an adapter declared for you; a path you named in `carry` is",
-            "carried as you named it.",
-        ]
-    if blocked:
-        lines += [
-            "",
-            "An unreadable path is not a layout change and not an error here.",
-            "It means this machine would not answer about somewhere an agent",
-            "keeps its data, so nothing below it was checked - and a push or a",
-            "pull will meet the same path. Fix the permissions, or the link,",
-            "before migrating.",
-        ]
+    lines += _DECLINING if any(a.declined for a in agents) else ()
+    lines += _BLOCKED if blocked else ()
     return "\n".join(lines)
+
+
+def _agent_lines(key: str, agent: Agent, platform: str) -> list[str]:
+    lines = [f"  {printable(agent.name)}  ({printable(key)})",
+             f"    directory        : {printable(agent.root)}",
+             f"    verified against : {printable(agent.verified_against)}",
+             f"    platform         : {platform}, verified" if agent.platform_verified else
+             f"    platform         : {platform} - NOT verified "
+             f"(adapter covers {', '.join(agent.platforms)})"]
+    if agent.unreadable:
+        lines.append(f"    unreadable       : {printable(agent.unreadable)}")
+    if agent.listed:
+        lines += ([f"    unrecognised     : {len(agent.unknown)} entries",
+                   *(_PAD + printable(n) for n in agent.unknown)] if agent.unknown
+                  else ["    unrecognised     : none"])
+    if agent.declined:
+        lines += [f"    left behind      : {len(agent.declined)} development artifact(s)",
+                  *(_PAD + printable(p) for p in agent.declined)]
+    return [*lines, ""]
