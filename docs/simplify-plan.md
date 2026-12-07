@@ -245,7 +245,8 @@ landed before the first published version (#30). So these go:
 
 | module | job | ~lines |
 |---|---|---|
-| `cli.py` | argparse, path converters, dispatch, `main(argv, env)` | 250 |
+| `cli.py` | argparse and dispatch, `main(argv)` | 340 |
+| `arguments.py` | the path and name converters argparse runs (abstraction 14) | 220 |
 | `model.py` | `Item` union, `Adapter`, `Config`, `State`, `Index`, `Manifest`, parsers | 350 |
 | `adapters.py` | the four declarations | 150 |
 | `fs.py` | read/write/walk, ~/.carryon guard, symlink ownership, backups | 200 |
@@ -264,7 +265,8 @@ landed before the first published version (#30). So these go:
 | `stored_setup.py` | which stored Setup a pull uses, and where each item lands | 210 |
 | `capture.py`, `restore.py` | `carryon capture`, the Setup report, RESTORE.md | 240 |
 | `lock.py` | the Archive lock, as a context manager typed on `Wait \| NoWait` | 60 |
-| `hooks.py` | install/uninstall, session-end job, session-start line | 250 |
+| `hooks.py` | install/uninstall, the session-end job | 300 |
+| `hook_record.py` | what the job leaves in ~/.carryon, and the two readers of it | 100 |
 | `commands/` | push, pull, sync, status, resolve, init/pair, handover, doctor | 900 |
 | total | | ~4,100 |
 
@@ -381,6 +383,15 @@ parsers. Tests on wording and on private functions go.
    - 5c: `cli.py` with argparse converters (abstraction 14), `status`,
      `resolve`, `handover`, `doctor` (`layout.py`) and `hooks.py`. The
      ratchet then covers the whole package.
+     As built: the converters are `arguments.py` (`PathArg`, `Spelled`),
+     because the door's prose and the parser's help text do not fit one
+     400-line module. `hook_record.py` holds hook.json and hook.log, so
+     `status` reads the job's record without importing the job that imports
+     `status`. `handover_setup.py` is handover's AGENTS.md and MCP half. The
+     gate names the package rather than listing modules, so a new module is
+     gated without anyone adding it. `main(argv, env)` is not done: every
+     test points `Path.home()` with monkeypatch, and moving 1,400 tests onto
+     an `Env` is a change of its own.
 6. **Sweep.** Dead modules, docs and CONTEXT.md, ADR notes for
    abstractions 1, 2, 9 and 15.
 

@@ -71,7 +71,7 @@ def test_doctor_flags_an_entry_the_adapter_has_never_heard_of(tmp_path):
     (home / ".claude" / "brand-new-feature").mkdir()
 
     report = layout.inspect(home)
-    unknown = report["claude-code"]["unknown"]
+    unknown = report["claude-code"].unknown
 
     assert "brand-new-feature" in unknown, \
         "an unrecognised entry is how a layout change first shows up"
@@ -83,7 +83,7 @@ def test_doctor_is_quiet_about_entries_the_adapter_knows(tmp_path):
     (home / ".claude" / "projects").mkdir()   # known, entangle's job
 
     report = layout.inspect(home)
-    unknown = report["claude-code"]["unknown"]
+    unknown = report["claude-code"].unknown
 
     assert "cache" not in unknown
     assert "projects" not in unknown
@@ -120,10 +120,10 @@ def test_every_adapter_declares_its_verified_platforms():
 def test_unverified_platform_is_flagged(tmp_path):
     home = build_home(tmp_path)
     report = layout.inspect(home, platform="win32")
-    assert report["claude-code"]["platform_verified"] is False
+    assert report["claude-code"].platform_verified is False
 
     report = layout.inspect(home, platform="darwin")
-    assert report["claude-code"]["platform_verified"] is True
+    assert report["claude-code"].platform_verified is True
 
 
 def test_an_adapter_that_claims_linux_is_verified_there(tmp_path):
@@ -133,5 +133,5 @@ def test_an_adapter_that_claims_linux_is_verified_there(tmp_path):
     (home / ".agents").mkdir()
     (home / ".agents" / ".skill-lock.json").write_text("{}")
     report = layout.inspect(home, platform="linux")
-    assert report["agents-convention"]["platform_verified"] is True
-    assert report["claude-code"]["platform_verified"] is False
+    assert report["agents-convention"].platform_verified is True
+    assert report["claude-code"].platform_verified is False

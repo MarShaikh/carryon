@@ -169,7 +169,7 @@ def test_confirm_re_asks_on_anything_else(monkeypatch):
 
 
 def test_ask_re_asks_on_a_nul(monkeypatch, capsys):
-    """The dialogue is a door for the same values cli._spelling guards on
+    """The dialogue is a door for the same values arguments.spelling guards on
     the command line, and a terminal can produce a NUL (Ctrl-@). Stored now,
     it is a ValueError out of a push two commands later."""
     wire(monkeypatch, "my\x00bucket", "my-bucket")

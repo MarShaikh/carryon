@@ -48,7 +48,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import cli, crypto, fs  # noqa: E402
+from carryon import arguments, cli, crypto, fs  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     build_home_a, file_keyring)
 from tests.timeouts import time_limit  # noqa: E402
@@ -60,7 +60,7 @@ from tests.timeouts import time_limit  # noqa: E402
 # rule with an unstated exception is what produced this round.
 
 # Path-valued: a string that becomes a path carryon opens, makes or writes.
-# Every one of these goes through cli._named_path and nothing else.
+# Every one of these goes through arguments.named_path and nothing else.
 ARGUMENTS_THAT_NAME_A_PATH = {
     ("capture", "out"): "the directory a Setup is captured into",
     ("capture", "archive"): "the .tar.gz a Setup is also packed into",
@@ -150,8 +150,8 @@ ALL_ARGUMENTS.update(ARGUMENTS_THAT_ARE_NOT_TEXT_AT_ALL)
 
 # The functions the door is made of. Named here rather than derived, so that
 # adding a helper to it is a review rather than a widening nobody sees.
-THE_DOOR = {"_named_path", "_spelling", "_expanded", "_absolute", "_shape",
-            "_size_of", "_refuse"}
+# What cli.py may still ask of a path: the size of a file it has just written, for the report.
+AFTER_THE_DOOR = {"_size_of"}
 
 # What a subcommand may not do for itself. `resolve()` is the defect this
 # round is about; the rest are the bare probes layout.py was rewritten to stop
@@ -253,11 +253,6 @@ def cli_tree():
 def functions_of(tree):
     return {node.name: node for node in ast.walk(tree)
             if isinstance(node, ast.FunctionDef)}
-
-
-def is_args_attribute(node, dests):
-    return (isinstance(node, ast.Attribute) and node.attr in dests
-            and isinstance(node.value, ast.Name) and node.value.id == "args")
 
 
 # --- the confirmed defect: the guard was asked about the wrong path ----------
@@ -566,7 +561,7 @@ def test_an_argument_settled_elsewhere_is_really_settled_somewhere(
     # `destination` key of a hand-edited config.json both arrive at the same
     # function, so a sentence naming the flag would be wrong for one of them -
     # and what the user has to find is which of the things they typed was
-    # rejected (cli._refuse gives the same reason for quoting a value).
+    # rejected (arguments._refuse gives the same reason for quoting a value).
     assert repr(argv[-1]) in text, \
         f"the refusal does not quote what was typed: {text}"
     assert ("Destination" in text) if "--machine" not in argv \
@@ -618,7 +613,7 @@ def test_every_argument_of_every_subcommand_is_classified():
     unclassified = sorted(set(found) - set(ALL_ARGUMENTS))
     assert not unclassified, (
         "an argument no table names. Say which door settles it - "
-        "cli._named_path for a path, the string half for a name that becomes "
+        "arguments.named_path for a path, the string half for a name that becomes "
         "one elsewhere, or its own parser: "
         + ", ".join(map(str, unclassified)))
 
@@ -632,20 +627,16 @@ def test_every_argument_of_every_subcommand_is_classified():
 
 
 def test_no_subcommand_normalises_a_path_of_its_own():
-    """The structural half, and the honest answer to "what stops the seventh
-    subcommand".
+    """The structural half, and the honest answer to "what stops the seventh subcommand".
 
-    Nothing in Python takes `.resolve()` away from a command, so cli.py's own
-    syntax tree is what enforces the door: a subcommand that expands, resolves
-    or probes a path for itself fails here with the function and the line
-    named. Every previous round of this project ended with a rule written down
-    in one function and a caller that did not call it, and this is the shape
-    ADR-0010 settled on instead - a failing test rather than a reviewer's
-    attention.
+    Nothing in Python takes `.resolve()` away from a command, so cli.py's own syntax tree is
+    what enforces the door: a subcommand that expands, resolves or probes a path for itself
+    fails here with the function and the line named. The door itself is carryon/arguments.py,
+    which the parser runs before any subcommand does (ADR-0010).
     """
     stray = []
     for name, node in sorted(functions_of(cli_tree()).items()):
-        if name in THE_DOOR:
+        if name in AFTER_THE_DOOR:
             continue
         for inner in ast.walk(node):
             if (isinstance(inner, ast.Call)
@@ -655,84 +646,59 @@ def test_no_subcommand_normalises_a_path_of_its_own():
                              f".{inner.func.attr}()")
 
     assert not stray, (
-        "a subcommand normalises or probes a path for itself. Route it "
-        "through cli._named_path, which expands the user's spelling without "
-        "resolving it away and answers with a sentence:\n  "
-        + "\n  ".join(stray))
+        "a subcommand normalises or probes a path for itself. Give its argument an "
+        "arguments.PathArg, which expands the user's spelling without resolving it away and "
+        "answers with a sentence:\n  " + "\n  ".join(stray))
 
 
-def test_every_path_valued_argument_reaches_its_command_through_the_door():
+def actions():
+    """{(subcommand, dest): its argparse action}, read off the parser."""
+    parser = cli.build_parser()
+    subs = [action for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)]
+    return {(name, action.dest): action
+            for name, sub in subs[0].choices.items() for action in sub._actions}
+
+
+def test_every_path_valued_argument_is_parsed_by_the_door():
     """The other half: the door exists AND every path argument goes through it.
 
-    A subcommand can satisfy the test above by doing nothing at all - reading
-    `args.out` and handing the raw string to an engine normalises nothing and
-    resolves nothing. So every `args.<dest>` in cli.py whose dest names a path
-    has to appear inside a `_named_path(...)` call, and nowhere else.
+    The parser converts each one before its subcommand runs, so a command never sees the raw
+    string at all - there is no `args.out` to forget to pass through anything. And the text
+    arguments that become a name elsewhere get the string half and nothing more.
     """
-    dests = {dest for _sub, dest in ARGUMENTS_THAT_NAME_A_PATH}
-    tree = cli_tree()
-
-    guarded = set()
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == "_named_path"):
-            continue
-        for supplied in list(node.args) + [kw.value for kw in node.keywords]:
-            for inner in ast.walk(supplied):
-                if is_args_attribute(inner, dests):
-                    guarded.add(inner.lineno)
-    # A repeatable path argument (`resolve PATH...`) is a list, so it goes
-    # through the door one element at a time - and only in this one shape:
-    # `args.X = [_named_path(v, ...) for v in args.X]`, where the element IS
-    # the call and nothing else reads the list on the way.
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Assign)
-                and isinstance(node.value, ast.ListComp)):
-            continue
-        comp = node.value
-        if not (isinstance(comp.elt, ast.Call)
-                and isinstance(comp.elt.func, ast.Name)
-                and comp.elt.func.id == "_named_path"
-                and len(comp.generators) == 1
-                and is_args_attribute(comp.generators[0].iter, dests)
-                and len(node.targets) == 1
-                and is_args_attribute(node.targets[0], dests)
-                and node.targets[0].attr == comp.generators[0].iter.attr):
-            continue
-        guarded.update({node.targets[0].lineno,
-                        comp.generators[0].iter.lineno})
-
-    stray = sorted({f"line {node.lineno}: args.{node.attr}"
-                    for node in ast.walk(tree)
-                    if is_args_attribute(node, dests)
-                    and node.lineno not in guarded})
-    assert not stray, (
-        "a path-valued argument reaches its subcommand without passing "
-        "cli._named_path:\n  " + "\n  ".join(stray))
-
-    used = {node.attr for node in ast.walk(tree)
-            if is_args_attribute(node, dests)}
-    assert used == dests, (
-        "the table names a path argument cli.py never reads: "
-        + ", ".join(sorted(dests - used)))
+    found = actions()
+    for key in ARGUMENTS_THAT_NAME_A_PATH:
+        assert isinstance(found[key].type, arguments.PathArg), \
+            f"{key} reaches its subcommand without arguments.PathArg"
+    for key in ARGUMENTS_WHOSE_MEANING_IS_SETTLED_ELSEWHERE:
+        assert isinstance(found[key].type, arguments.Spelled), \
+            f"{key} reaches its subcommand without arguments.Spelled"
+    doors = (arguments.PathArg, arguments.Spelled)
+    stray = sorted(key for key, action in found.items()
+                   if isinstance(action.type, doors)
+                   and key not in ARGUMENTS_THAT_NAME_A_PATH
+                   and key not in ARGUMENTS_WHOSE_MEANING_IS_SETTLED_ELSEWHERE)
+    assert not stray, f"a door on an argument no table says is a path or a name: {stray}"
 
 
-def test_the_door_is_one_function_that_answers_with_a_sentence():
+def test_the_door_is_one_function_that_answers_with_a_sentence(tmp_path, monkeypatch):
     """The door's own contract, asked of the door.
 
-    Everything else here drives `cli.main`, which cannot tell a refusal from
-    one door from a refusal from another. This pins the piece the other tests
-    assume: one callable, one SystemExit, one sentence naming the flag.
+    Everything else here drives `cli.main`, which cannot tell a refusal from one door from a
+    refusal from another. This pins the piece the other tests assume: one callable, one
+    SystemExit, one sentence naming the flag.
     """
     home = pathlib.Path("/nowhere-that-exists")
     for value in ("", "   ", "/tmp/a\x00b", "~someone-else/x"):
         with pytest.raises(SystemExit) as exc:
-            cli._named_path(value, "--out", cli.DIR_TO_MAKE, home)
+            arguments.named_path(value, "--out", "dir to make", home)
         assert "--out" in str(exc.value), \
             f"{value!r} was refused without naming the argument: {exc.value}"
 
-    nothing = cli._named_path(None, "--archive", cli.FILE_TO_MAKE, home)
-    assert nothing is None, \
+    as_home(monkeypatch, tmp_path)
+    args = cli.build_parser().parse_args(["capture", "--out", str(tmp_path / "out")])
+    assert args.archive is None, \
         "an argument nobody passed is not a path, and not a refusal either"
 
 
@@ -905,7 +871,7 @@ def test_the_refusal_sentence_is_one_sentence(tmp_path):
 # It is drawn once now, at $HOME, and the boundary is worth stating because
 # neither obvious answer is right. Walking the whole chain from the filesystem
 # root refuses `--out /tmp/x` on every mac, since /tmp and /var are both
-# symlinks there - `cli._shape`'s own docstring says a parent reached through a
+# symlinks there - `arguments.shape`'s own docstring says a parent reached through a
 # link is ordinary. Accepting the whole chain gives up ADR-0007 on the one
 # argument that writes a plaintext Setup to a path with no Destination and no
 # key in front of it. $HOME is where the tools ADR-0007 is about put their

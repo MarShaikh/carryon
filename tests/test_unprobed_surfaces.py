@@ -694,9 +694,9 @@ def test_the_adapter_accounts_for_every_entry_a_real_directory_holds(
     report = layout.inspect(home, platform="darwin")
 
     assert agent in report, report
-    assert report[agent]["unknown"] == [], \
+    assert report[agent].unknown == (), \
         f"{agent}'s adapter does not account for what it found"
-    assert report[agent]["platform_verified"]
+    assert report[agent].platform_verified
 
 
 def test_a_codex_rollout_makes_the_whole_round_trip(tmp_path, capsys):
@@ -904,7 +904,7 @@ def test_doctor_reports_a_directory_it_cannot_read(tmp_path, capsys):
         (home / ".claude").chmod(0o755)
 
     assert "claude-code" in report, "the agent vanished from the report"
-    assert "unreadable" in report["claude-code"], report["claude-code"]
+    assert report["claude-code"].unreadable, report["claude-code"]
     assert "not read" in text or "permission" in text.lower(), text
 
 
@@ -936,7 +936,7 @@ def test_doctor_says_so_when_an_agent_root_is_not_a_directory(tmp_path):
     text = layout.format_report(report, platform="darwin")
 
     assert "claude-code" in report
-    assert report["claude-code"]["unreadable"], report["claude-code"]
+    assert report["claude-code"].unreadable, report["claude-code"]
     assert "unrecognised     : none" not in text, text
 
 
@@ -952,7 +952,7 @@ def test_doctor_says_so_when_an_agent_root_is_a_symlink_loop(tmp_path):
     text = layout.format_report(report, platform="darwin")
 
     assert "claude-code" in report, text
-    assert report["claude-code"]["unreadable"], report["claude-code"]
+    assert report["claude-code"].unreadable, report["claude-code"]
 
 
 def test_a_dangling_link_at_an_agent_root_is_still_not_installed(tmp_path):
