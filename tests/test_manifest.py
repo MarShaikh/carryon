@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import entries, status  # noqa: E402
+from carryon import archive, authentication, entries, status  # noqa: E402
 from carryon import manifest as mf  # noqa: E402
 from carryon.model import Excluded  # noqa: E402
 
@@ -70,7 +70,7 @@ def test_a_document_carryon_did_not_write_is_refused_by_name(document, named):
 def test_a_setup_with_no_manifest_says_so(tmp_path):
     out = mf.read(tmp_path)
     assert isinstance(out, str)
-    assert "no MANIFEST.json" in out
+    assert "MANIFEST.json will not read" in out
 
 
 def test_a_partial_push_replaces_only_the_categories_it_carried():
@@ -102,9 +102,20 @@ def test_neutral_spells_this_home_as_tilde_and_withholds_any_other(tmp_path):
         "a": "~/dotfiles/a", "b": mf.WITHHELD}
 
 
-def test_an_index_session_length_that_is_not_one_is_refused():
+def test_fields_carryon_never_writes_for_a_kind_are_not_carried_into_it():
+    """A hand-made `file` record with a skills list: reading it into the Record would make
+    the Record say something writing it back drops, so it is never read."""
+    m = parse(doc([{**FILE, "carried": ["x"], "stripped_keys": ["y"]}]))
+    assert isinstance(m, mf.Manifest)
+    record = m.agents["claude-code"].items[0]
+    assert (record.carried, record.stripped_keys) == ((), ())
+    assert mf.parse(mf.dumps(m)) == m
+
+
+@pytest.mark.parametrize("size", [-1, True, "12", 1.5])
+def test_an_index_session_length_that_is_not_one_is_refused(size):
     out = entries.typed_entry("sessions", None, {
-        "object": "o", "agent": "a", "tree_hash": "t", "main_size": -1})
+        "object": "o", "agent": "a", "tree_hash": "t", "main_size": size})
     assert isinstance(out, str)
     assert "main_size" in out
 
@@ -118,3 +129,37 @@ def test_a_session_with_no_recorded_length_is_not_called_behind():
     assert entry.main.size is None
     assert "main_size" not in entries.entry_json(entry), "an unrecorded length was invented"
     assert status._behind_by_index(entry, b'{"n":1}\n') is False
+
+
+@pytest.mark.parametrize("catalogue,entry", [
+    ("setups", {"pushed_at": "p", "stamp": "s", "signed_by": {"k": 1}}),
+    ("projects", {"object": "o", "agent": "a", "tree_hash": "t", "machine": "m",
+                  "pushed_at": "p", "cwd": "~/later", "main_size": 3}),
+    ("sessions", {"object": "o", "agent": "a", "tree_hash": "t", "machine": "m",
+                  "pushed_at": "p", "cwd": "~/w", "main_path": "x.jsonl",
+                  "main_sha256": "f" * 64, "main_size": 3, "later": [1]}),
+])
+def test_an_index_entry_seals_back_every_field_it_was_read_with(catalogue, entry):
+    """A newer carryon's fields survive this one's push: the Index is sealed whole, so a field
+    dropped here is gone for the carryon that wrote it. A project's 'cwd' is one this carryon
+    writes only for Sessions, so for a project it is someone else's, and kept too."""
+    typed = entries.typed_entry(catalogue, None, entry)
+    assert not isinstance(typed, str), typed
+    assert entries.entry_json(typed) == entry
+
+
+def test_an_empty_setup_stamp_vouches_for_nothing():
+    """ADR-0014's freshness check compares SETUP.stamp with the Index's stamp. Two empty
+    stamps are equal, so either side empty would pass a Setup no push stamped."""
+    raw = json.dumps({"revision": 1, "setups": {
+        "machine-a": {"pushed_at": "p", "stamp": ""}}}).encode()
+    index = archive.parse_index(raw)
+    assert "machine-a" not in index.setups
+    assert [r.key for r in index.refused] == ["machine-a"]
+    assert "empty 'stamp'" in index.refused[0].why
+
+    assert archive.read_stamp(archive.stamp_bytes("p", "")) is None
+    assert authentication._stale_stamp({"pushed_at": "p", "stamp": ""},
+                                       entries.SetupEntry("p", ""))
+    assert not authentication._stale_stamp({"pushed_at": "p", "stamp": "s"},
+                                           entries.SetupEntry("p", "s"))

@@ -349,7 +349,7 @@ def stamp_bytes(pushed_at: str, stamp: str) -> bytes:
 
 
 def read_stamp(raw: bytes | None) -> dict[str, str] | None:
-    """{'pushed_at', 'stamp'} from a SETUP.stamp, or None when it is missing or malformed."""
+    """{'pushed_at', 'stamp'} from a SETUP.stamp, or None when it is missing, malformed or empty."""
     try:
         doc: object = json.loads(raw.decode()) if raw is not None else None
     except (ValueError, RecursionError):
@@ -357,6 +357,6 @@ def read_stamp(raw: bytes | None) -> dict[str, str] | None:
     if not is_object(doc):
         return None
     pushed_at, stamp = doc.get("pushed_at"), doc.get("stamp")
-    if isinstance(pushed_at, str) and isinstance(stamp, str):
+    if isinstance(pushed_at, str) and isinstance(stamp, str) and stamp:
         return {"pushed_at": pushed_at, "stamp": stamp}
     return None

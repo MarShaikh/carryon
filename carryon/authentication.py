@@ -24,6 +24,7 @@ A leaf over archive and nothing else in this package.
 
 from __future__ import annotations
 
+import hmac
 import pathlib
 
 from . import archive
@@ -39,8 +40,12 @@ def _index_setup_entry(index, machine: str):
 
 
 def _stale_stamp(stamped, entry) -> bool:
-    """Whether the stored Setup is not the one the Index records (ADR-0014)."""
-    return entry is None or stamped["stamp"] != entry.stamp
+    """Whether the stored Setup is not the one the Index records (ADR-0014).
+
+    An empty stamp matches nothing: carryon never writes one, and two of them agreeing
+    would vouch for a Setup no push stamped."""
+    return (entry is None or not entry.stamp
+            or not hmac.compare_digest(stamped["stamp"], entry.stamp))
 
 
 def stamped_or_none(staging):
@@ -64,6 +69,6 @@ def setup_freshness(staging, source, entry):
         return [head + "is an older one (pushed "
                 f"{printable(stamped['pushed_at'] or 'at no recorded time')}) "
                 "than the Index records as current ("
-                f"{printable(entry.pushed_at if entry else 'no time')})."
+                f"{printable((entry.pushed_at if entry else '') or 'no time')})."
                 + tail]
     return None

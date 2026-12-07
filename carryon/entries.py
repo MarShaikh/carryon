@@ -10,8 +10,9 @@ from typing import Final, Literal, TypeAlias
 from carryon.model import is_object
 
 Catalogue: TypeAlias = Literal["sessions", "projects", "setups"]
-_HISTORY_FIELDS: Final = ("object", "agent", "tree_hash", "machine", "pushed_at", "cwd",
-                          "main_path", "main_sha256", "main_size")
+_PROJECT_FIELDS: Final = ("object", "agent", "tree_hash", "machine", "pushed_at")
+_SESSION_FIELDS: Final = (*_PROJECT_FIELDS, "cwd", "main_path", "main_sha256", "main_size")
+_SETUP_FIELDS: Final = ("pushed_at", "stamp")
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,8 @@ class SetupEntry:
     """A machine's Setup push: its SETUP.stamp must say the same `stamp`."""
 
     pushed_at: str
-    stamp: str
+    stamp: str  # never empty: an empty one would match an empty SETUP.stamp
+    extra: tuple[tuple[str, object], ...] = ()  # fields this carryon does not read, kept
 
 
 def _text(entry: dict[str, object], name: str, *, optional: bool = False) -> str | None:
@@ -59,6 +61,10 @@ def _shown(entry: dict[str, object], name: str) -> str:
     """A field carryon only prints: one it cannot print reads as unrecorded."""
     value = entry.get(name)
     return value if isinstance(value, str) else ""
+
+
+def _extra(entry: dict[str, object], known: tuple[str, ...]) -> tuple[tuple[str, object], ...]:
+    return tuple((k, v) for k, v in entry.items() if k not in known)
 
 
 def _main(entry: dict[str, object]) -> Main:
@@ -78,13 +84,13 @@ def history_entry(catalogue: Catalogue, entry: dict[str, object]) -> HistoryEntr
         machine=_shown(entry, "machine"), pushed_at=_shown(entry, "pushed_at"),
         cwd=_text(entry, "cwd", optional=True) if session else None,
         main=_main(entry) if session else None,
-        extra=tuple((k, v) for k, v in entry.items() if k not in _HISTORY_FIELDS))
+        extra=_extra(entry, _SESSION_FIELDS if session else _PROJECT_FIELDS))
 
 
 def entry_json(entry: HistoryEntry | SetupEntry) -> dict[str, object]:
-    if isinstance(entry, SetupEntry):
-        return {"pushed_at": entry.pushed_at, "stamp": entry.stamp}
     extra: dict[str, object] = dict(entry.extra)
+    if isinstance(entry, SetupEntry):
+        return {**extra, "pushed_at": entry.pushed_at, "stamp": entry.stamp}
     out: dict[str, object] = {**extra, "object": entry.obj, "agent": entry.agent,
                               "tree_hash": entry.tree_hash, "machine": entry.machine,
                               "pushed_at": entry.pushed_at}
@@ -113,5 +119,8 @@ def _typed_or_raise(catalogue: Catalogue, why: str | None,
         raise ValueError(f"the '{catalogue}' catalogue holds a {type(entry).__name__} under that "
                          "name where carryon writes an object")
     if catalogue == "setups":
-        return SetupEntry(_shown(entry, "pushed_at"), _text(entry, "stamp") or "")
+        if not (stamp := _text(entry, "stamp")):
+            raise ValueError("it records an empty 'stamp', which would vouch for any Setup "
+                             "that has none")
+        return SetupEntry(_shown(entry, "pushed_at"), stamp, _extra(entry, _SETUP_FIELDS))
     return history_entry(catalogue, entry)

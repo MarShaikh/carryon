@@ -123,10 +123,15 @@ def _record(raw: object) -> Record:
         raise _BadError(f"an item's kind {kind!r} is not one carryon writes")
     if category not in SETUP_CATEGORIES:
         raise _BadError(f"an item's category {category!r} is not a Setup category")
-    return Record(_str(raw, "src"), _str(raw, "dst"), next(k for k in KINDS if k == kind),
+    known: Kind = next(k for k in KINDS if k == kind)
+    # Only the fields carryon writes for this kind, so what reads back writes back the same.
+    stripped = _strs(raw, "stripped_keys") if known == "json-strip" else ()
+    skills = known == "skills"
+    return Record(_str(raw, "src"), _str(raw, "dst"), known,
                   next(c for c in SETUP_CATEGORIES if c == category), _str(raw, "note", ""),
-                  _strs(raw, "stripped_keys"), _strs(raw, "carried"),
-                  _strs(raw, "re_resolvable"), _external(raw))
+                  stripped, _strs(raw, "carried") if skills else (),
+                  _strs(raw, "re_resolvable") if skills else (),
+                  _external(raw) if skills else ())
 
 
 def _excluded(raw: object) -> Excluded:
@@ -171,7 +176,7 @@ def read(root: Path) -> Manifest | str:
     try:
         raw = (root / "MANIFEST.json").read_bytes()
     except OSError as exc:
-        return f"the stored Setup has no MANIFEST.json it will give up ({exc.strerror or exc})"
+        return f"MANIFEST.json will not read ({exc.strerror or exc})"
     return parse(raw)
 
 

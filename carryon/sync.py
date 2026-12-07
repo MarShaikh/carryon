@@ -1242,7 +1242,7 @@ def _pull(args, home, held) -> int:
                     if refusal is None:
                         manifest = mf.read(staging)
                         if isinstance(manifest, str):
-                            manifest, why = None, f"stored Setup's {manifest}"
+                            manifest, why = None, f"the stored Setup's {manifest}"
                 if refusal is not None:
                     setup_denied = True
                     setup_lines.append(f"Setup: not restored - {refusal[0]}")
