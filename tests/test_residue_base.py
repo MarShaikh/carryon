@@ -31,7 +31,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, keyring, rekey, resolve, state, sync  # noqa: E402
+from carryon import archive, config, keyring, rekey, resolve, state  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -104,10 +105,10 @@ def pair(tmp_path):
     (memory(home_a) / "notes.md").write_text(NOTES)
     (memory(home_a) / "todo.md").write_text(TODO)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = linked(tmp_path, "home_b", home_a, dest_spec, "machine-b")
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert (memory(home_b) / "notes.md").read_text() == NOTES
     return types.SimpleNamespace(home_a=home_a, home_b=home_b,
                                  dest_spec=dest_spec,
@@ -169,8 +170,8 @@ def test_a_dry_run_records_no_base(tmp_path):
     home = build_home(tmp_path, "home_dry")
     memory(home).mkdir()
     (memory(home) / "notes.md").write_text(NOTES)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="m"), home)
-    assert sync.push(ns(apply=False), home) == 0
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="m"), home)
+    assert push_cmd.run(ns(apply=False), home) == 0
     state = home / ".carryon" / "state.json"
     assert not state.exists() or "bases" not in json.loads(state.read_text())
 
@@ -179,8 +180,8 @@ def test_raising_the_high_water_mark_keeps_the_bases(pair):
     """Raising the mark rewrites its Destination's entry, so Bases
     stored inside it would be wiped by every revision bump."""
     (memory(pair.home_a) / "extra.md").write_text("new note\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     assert bases_of(pair.home_b, pair)["memory/notes.md"] == sha(NOTES)
     assert bases_of(pair.home_b, pair)["memory/extra.md"] == sha("new note\n")
 
@@ -193,12 +194,12 @@ def test_an_unchanged_push_gives_an_upgraded_machine_its_bases(pair, capsys):
     state = json.loads(state_path.read_text())
     del state["bases"]
     state_path.write_text(json.dumps(state))
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     assert bases_of(pair.home_a, pair)["memory/notes.md"] == sha(NOTES)
 
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     assert SKIP not in capsys.readouterr().out
     assert stored_memory(pair)["memory/notes.md"] == "alpha\nBETA\ngamma\n"
 
@@ -210,7 +211,7 @@ def test_a_state_file_that_will_not_read_means_no_bases_and_one_warning(
     (pair.home_a / ".carryon" / "state.json").write_bytes(b"\xff\xfe not json")
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     out = capsys.readouterr().out
     assert SKIP in out, "an edit with no readable Base was pushed anyway"
     assert stored_memory(pair)["memory/notes.md"] == NOTES
@@ -227,7 +228,7 @@ def test_an_in_place_edit_is_pushed(pair, capsys):
     skip."""
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     out = capsys.readouterr().out
     assert SKIP not in out
     assert stored_memory(pair)["memory/notes.md"] == "alpha\nBETA\ngamma\n"
@@ -241,24 +242,24 @@ def test_push_skips_when_the_archive_moved_and_pull_first_cures_it(
     replace the stored tree whole, a's edit with it, so it skips. This time
     the 'pull first' it names works."""
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     (memory(pair.home_b) / "todo.md").write_text("one\nTWO\nthree\n")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_b) == 0
     out = capsys.readouterr().out
     assert SKIP in out and "run `carryon pull` first" in out
     assert "memory/notes.md" in out, "the skip does not name the file"
     assert stored_memory(pair)["memory/todo.md"] == TODO
 
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "alpha\nBETA\ngamma\n"
     assert (memory(pair.home_b) / "todo.md").read_text() == \
         "one\nTWO\nthree\n", "pull overwrote this machine's own edit"
 
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_b) == 0
     assert SKIP not in capsys.readouterr().out
     assert stored_memory(pair) == {"memory/notes.md": "alpha\nBETA\ngamma\n",
                                    "memory/todo.md": "one\nTWO\nthree\n"}
@@ -269,28 +270,28 @@ def test_a_shortened_file_is_an_edit_too(pair, capsys):
     rule reads as 'behind'. With a Base, the Base decides first."""
     (memory(pair.home_a) / "notes.md").write_text("alpha\nbeta\n")
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     assert SKIP not in capsys.readouterr().out
     assert stored_memory(pair)["memory/notes.md"] == "alpha\nbeta\n"
 
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     assert (memory(pair.home_b) / "notes.md").read_text() == "alpha\nbeta\n"
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_b) == 0
     assert SKIP not in capsys.readouterr().out
 
 
 def test_an_edit_on_both_machines_is_still_a_divergence(pair, capsys):
     (memory(pair.home_a) / "notes.md").write_text("alpha\nFROM A\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     (memory(pair.home_b) / "notes.md").write_text("alpha\nFROM B\ngamma\n")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_b) == 0
     assert SKIP in capsys.readouterr().out
     assert stored_memory(pair)["memory/notes.md"] == "alpha\nFROM A\ngamma\n"
 
-    assert sync.pull(ns(apply=True), pair.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 2
     out = capsys.readouterr().out
     assert "conflict" in out and "carryon resolve" in out
     assert (memory(pair.home_b) / "notes.md").read_text() == \
@@ -304,7 +305,7 @@ def test_a_file_deleted_locally_is_still_a_skip(pair, capsys):
     """Deletions are out of scope: the Base answers edits only."""
     (memory(pair.home_a) / "todo.md").unlink()
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     assert SKIP in capsys.readouterr().out
     assert stored_memory(pair)["memory/todo.md"] == TODO
 
@@ -315,10 +316,10 @@ def test_a_file_deleted_locally_is_still_a_skip(pair, capsys):
 def test_another_machines_edit_lands_on_pull_and_the_old_copy_is_kept(
         pair, capsys):
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     out = capsys.readouterr().out
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "alpha\nBETA\ngamma\n"
@@ -333,7 +334,7 @@ def test_another_machines_edit_lands_on_pull_and_the_old_copy_is_kept(
 
 def test_pull_keeps_this_machines_edit_when_the_archive_did_not_move(pair):
     (memory(pair.home_b) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "alpha\nBETA\ngamma\n"
     assert not filed_copy(pair.home_b).exists()
@@ -348,16 +349,16 @@ def test_a_replayed_residue_is_refused_on_pull(pair, capsys):
     current memory."""
     key, old_blob = residue_object(pair)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     # The Index moves on past what machine-b holds, so its pull fetches -
     # and the Destination serves the first version in place of the third.
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\nGAMMA\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     DirectoryDestination(pair.root).write(key, old_blob)
     capsys.readouterr()
 
-    code = sync.pull(ns(apply=True), pair.home_b)
+    code = pull_cmd.run(ns(apply=True), pair.home_b)
     out = capsys.readouterr().out
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "alpha\nBETA\ngamma\n", "a replayed residue overwrote current memory"
@@ -368,12 +369,12 @@ def test_a_replayed_residue_is_refused_on_pull(pair, capsys):
 def test_a_replayed_residue_is_refused_on_push(pair, capsys):
     key, old_blob = residue_object(pair)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     DirectoryDestination(pair.root).write(key, old_blob)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\nGAMMA\n")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     out = capsys.readouterr().out
     assert SKIP in out and "not the version the Index records" in out
     assert residue_object(pair) == (key, old_blob), \
@@ -388,9 +389,9 @@ def diverged(pair):
     """Both machines edited notes.md; a pushed, b pulled and has a.s copy
     filed."""
     (memory(pair.home_a) / "notes.md").write_text("alpha\nFROM A\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     (memory(pair.home_b) / "notes.md").write_text("alpha\nFROM B\ngamma\n")
-    assert sync.pull(ns(apply=True), pair.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 2
     assert filed_copy(pair.home_b).is_file()
     return pair
 
@@ -420,12 +421,12 @@ def test_resolve_ends_a_divergence_and_the_next_push_carries_the_merge(
         sha("alpha\nFROM A\ngamma\n")
 
     capsys.readouterr()
-    assert sync.push(ns(apply=True), diverged.home_b) == 0
+    assert push_cmd.run(ns(apply=True), diverged.home_b) == 0
     assert SKIP not in capsys.readouterr().out
     assert stored_memory(diverged)["memory/notes.md"] == \
         "alpha\nFROM A\nFROM B\ngamma\n"
 
-    assert sync.pull(ns(apply=True), diverged.home_a) == 0
+    assert pull_cmd.run(ns(apply=True), diverged.home_a) == 0
     assert (memory(diverged.home_a) / "notes.md").read_text() == \
         "alpha\nFROM A\nFROM B\ngamma\n", "the merge did not reach machine-a"
 
@@ -464,13 +465,13 @@ def test_a_memory_file_written_mid_push_cannot_wedge_the_project(
         return pack(found)
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
     monkeypatch.setattr(history, "pack", racing_pack)
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     monkeypatch.setattr(history, "pack", pack)
 
     capsys.readouterr()
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     assert "not the version the Index records" not in capsys.readouterr().out
-    assert sync.pull(ns(apply=True), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 0
     assert (memory(pair.home_b) / "notes.md").read_text() == \
         "written mid-push\n"
 
@@ -489,7 +490,7 @@ def test_a_refused_write_is_not_reported_as_replaced(pair, monkeypatch,
                                                      capsys):
     from carryon import fs
     (memory(pair.home_a) / "notes.md").write_text("alpha\nBETA\ngamma\n")
-    assert sync.push(ns(apply=True), pair.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
     real = fs.write_owned
     monkeypatch.setattr(
         fs, "write_owned",
@@ -498,7 +499,7 @@ def test_a_refused_write_is_not_reported_as_replaced(pair, monkeypatch,
             and ".carryon" not in target.parts
             else real(target, *a, **kw)))
     capsys.readouterr()
-    sync.pull(ns(apply=True), pair.home_b)
+    pull_cmd.run(ns(apply=True), pair.home_b)
     out = capsys.readouterr().out
     assert "  replace  " not in out and "replaced by another" not in out
     assert (memory(pair.home_b) / "notes.md").read_text() == NOTES
@@ -539,8 +540,8 @@ def test_resolving_two_files_in_one_run_records_both_bases(pair, capsys):
                                  ("todo.md", "- [ ] from a\n", "- [ ] from b\n")):
         (memory(pair.home_a) / name).write_text(a_text)
         (memory(pair.home_b) / name).write_text(b_text)
-    assert sync.push(ns(apply=True), pair.home_a) == 0
-    assert sync.pull(ns(apply=True), pair.home_b) == 2
+    assert push_cmd.run(ns(apply=True), pair.home_a) == 0
+    assert pull_cmd.run(ns(apply=True), pair.home_b) == 2
     filed = state.load(pair.home_b, pair.dest_spec).filed
     (cwd, members), = filed.items()
     assert sorted(members) == ["memory/notes.md", "memory/todo.md"]
@@ -577,9 +578,9 @@ def test_a_newer_copy_that_does_not_extend_the_filed_one_is_not_recorded_as_file
 
     v2 = "alpha\nFROM A, AGAIN\ngamma\n"           # does not extend v1
     (memory(diverged.home_a) / "notes.md").write_text(v2)
-    assert sync.push(ns(apply=True), diverged.home_a) == 0
+    assert push_cmd.run(ns(apply=True), diverged.home_a) == 0
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), diverged.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), diverged.home_b) == 2
     out = capsys.readouterr().out
 
     assert filed_copy(diverged.home_b).read_text() == v1, "the filed copy was replaced"
@@ -592,7 +593,7 @@ def test_a_newer_copy_that_does_not_extend_the_filed_one_is_not_recorded_as_file
     local.write_text("alpha\nFROM A\nFROM B\ngamma\n")
     assert resolve.run(ns(paths=[str(local)], apply=True), diverged.home_b) == 0
     capsys.readouterr()
-    assert sync.push(ns(apply=True), diverged.home_b) == 0
+    assert push_cmd.run(ns(apply=True), diverged.home_b) == 0
     assert SKIP in capsys.readouterr().out
     assert stored_memory(diverged)["memory/notes.md"] == v2
 
@@ -605,6 +606,6 @@ def test_a_map_lands_memory_where_it_points_even_when_the_old_copy_is_current(pa
     moved = (pair.home_b / ".claude" / "projects" / rekey.encode_project_dir(new)
              / "memory" / "notes.md")
 
-    assert sync.pull(ns(apply=True, map=[f"{old}={new}"]), pair.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, map=[f"{old}={new}"]), pair.home_b) == 0
 
     assert moved.read_text() == NOTES

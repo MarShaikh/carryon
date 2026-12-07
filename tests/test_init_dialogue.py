@@ -25,7 +25,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import choosing, config, destinations, keyring  # noqa: E402
-from carryon import prompting, sync  # noqa: E402
+from carryon import prompting  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd  # noqa: E402
 from carryon.destinations import rclone_setup  # noqa: E402
 
 RECOVERY_KEY = r"[A-Z2-7]{4}(?:-[A-Z2-7]{4}){7}"
@@ -104,7 +105,7 @@ def test_one_candidate_is_offered_not_taken(tmp_path, monkeypatch, capsys):
     found(monkeypatch, ("~/Dropbox", "Dropbox"))
     prompts = a_terminal(monkeypatch, "1")
 
-    assert sync.init(ns(machine="laptop"), home) == 0
+    assert init_cmd.run(ns(machine="laptop"), home) == 0
     out = capsys.readouterr().out
 
     assert prompts, "the lone candidate was taken without a question"
@@ -124,7 +125,7 @@ def test_without_a_terminal_one_candidate_is_a_listing_and_an_exit(
     monkeypatch.setattr(prompting, "available", lambda: False)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(machine="laptop"), home)
+        init_cmd.run(ns(machine="laptop"), home)
 
     message = str(exc.value)
     assert "--dest" in message and "Dropbox" in message
@@ -144,7 +145,7 @@ def test_a_typed_spec_reaches_init_like_a_dest_argument(tmp_path, monkeypatch,
     found(monkeypatch)
     a_terminal(monkeypatch, "2", str(dest))
 
-    assert sync.init(ns(machine="laptop"), home) == 0
+    assert init_cmd.run(ns(machine="laptop"), home) == 0
 
     assert config.load(home).destination == str(dest)
     assert "write, read and delete" in capsys.readouterr().out
@@ -159,7 +160,7 @@ def test_a_typed_spec_with_a_nul_is_refused_at_the_question(tmp_path,
     found(monkeypatch)
     a_terminal(monkeypatch, "2", "/tmp/a\x00b", str(tmp_path / "archive"))
 
-    assert sync.init(ns(machine="laptop"), home) == 0, \
+    assert init_cmd.run(ns(machine="laptop"), home) == 0, \
         "the re-ask after the refusal did not continue the dialogue"
     assert config.load(home).destination == str(tmp_path / "archive")
 
@@ -171,7 +172,7 @@ def test_cancelling_the_dialogue_costs_nothing(tmp_path, monkeypatch):
     a_terminal(monkeypatch)  # ^D at the first question
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(machine="laptop"), home)
+        init_cmd.run(ns(machine="laptop"), home)
 
     assert "cancelled" in str(exc.value)
     assert keyring.fetch_master(home=home) is None
@@ -201,7 +202,7 @@ def test_the_provider_flow_creates_a_remote_and_offers_the_bucket(
                "my-bucket",                  # bucket
                "y")                          # create it
 
-    spec = choosing.choose_destination(home, [])
+    spec = choosing.choose_destination([])
     out = capsys.readouterr().out
 
     assert spec == "rclone:carryon:my-bucket"
@@ -230,7 +231,7 @@ def test_declining_the_bucket_still_returns_the_spec(tmp_path, monkeypatch,
     a_terminal(monkeypatch, "1", provider_menu_position("gcs"),
                "", "sa.json", "12345", "my-bucket", "n")
 
-    spec = choosing.choose_destination(home, [])
+    spec = choosing.choose_destination([])
 
     assert spec == "rclone:carryon:my-bucket"
     assert calls.created and calls.created[0][1] == "google cloud storage"
@@ -248,7 +249,7 @@ def test_a_bucket_that_cannot_be_made_stops_with_rclone_quoted(
                "", "sa.json", "12345", "taken-name", "y")
 
     with pytest.raises(SystemExit) as exc:
-        choosing.choose_destination(home, [])
+        choosing.choose_destination([])
 
     message = str(exc.value)
     assert "AccessDenied" in message
@@ -265,7 +266,7 @@ def test_sftp_asks_no_secret_and_calls_its_place_a_directory(tmp_path,
     a_terminal(monkeypatch, "1", provider_menu_position("sftp"),
                "", "nas.local", "me", "backups/carryon", "y")
 
-    spec = choosing.choose_destination(home, [])
+    spec = choosing.choose_destination([])
 
     assert spec == "rclone:carryon:backups/carryon"
     assert calls.created == [("carryon", "sftp", [
@@ -281,8 +282,8 @@ def test_join_without_dest_runs_the_dialogue_then_spends_the_code(
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
-    sync.pair(ns(), home_a)
+    assert init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
+    pair_cmd.run(ns(), home_a)
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     home_b = tmp_path / "home_b"
@@ -290,7 +291,7 @@ def test_join_without_dest_runs_the_dialogue_then_spends_the_code(
     found(monkeypatch)
     a_terminal(monkeypatch, "2", dest_spec)  # somewhere else -> the spec
 
-    assert sync.init(ns(join=code, machine="machine-b"), home_b) == 0
+    assert init_cmd.run(ns(join=code, machine="machine-b"), home_b) == 0
 
     assert keyring.fetch_master(home=home_b) == \
         keyring.fetch_master(home=home_a)
@@ -312,7 +313,7 @@ def test_a_mangled_code_is_refused_before_a_single_question(tmp_path,
                          "", "AK", "SK", "us-east-1", "bucket", "y")
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join="NOT-A-REAL-CODE", machine="machine-b"), home)
+        init_cmd.run(ns(join="NOT-A-REAL-CODE", machine="machine-b"), home)
 
     assert "pairing code" in str(exc.value)
     assert prompts == [], "the dialogue ran before the code was even parsed"
@@ -330,6 +331,6 @@ def test_join_without_dest_and_without_a_terminal_still_refuses(tmp_path,
     # A well-formed code, so what this pins is the --dest refusal and not
     # the code check that now runs in front of it.
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join="AAAAAA-AAAAAAAAAA"), home)
+        init_cmd.run(ns(join="AAAAAA-AAAAAAAAAA"), home)
 
     assert "--dest" in str(exc.value)

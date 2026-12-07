@@ -34,7 +34,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, destinations, history, keyring, rekey, sync  # noqa: E402
+from carryon import archive, config, destinations, history, keyring, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -117,8 +118,8 @@ def pushed(tmp_path):
     """machine-a fully pushed: the Archive holds UUID_1 with a 2-line body."""
     home_a = build_home(tmp_path, "home_a", ["one", "two"])
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     return types.SimpleNamespace(home_a=home_a, dest_spec=dest_spec,
                                  root=tmp_path / "archive")
 
@@ -156,11 +157,11 @@ def test_push_from_a_machine_that_is_behind_skips_and_reports(
     capsys.readouterr()
 
     # the dry run already names the skip, so the plan matches the apply
-    assert sync.push(ns(apply=False), home_b) == 0
+    assert push_cmd.run(ns(apply=False), home_b) == 0
     dry = capsys.readouterr().out
     assert UUID_1 in dry and "skip" in dry
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_texts(pushed) == ["one", "two"], \
@@ -183,7 +184,7 @@ def test_push_of_a_longer_divergent_copy_is_skipped_and_named(
                     pushed.home_a, pushed.dest_spec, "machine-b")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_texts(pushed) == ["one", "two"], \
@@ -204,7 +205,7 @@ def test_push_of_a_shorter_divergent_copy_fetches_and_still_skips(
                     pushed.dest_spec, "machine-b")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_texts(pushed) == ["one", "two"]
@@ -228,7 +229,7 @@ def test_push_when_strictly_ahead_replaces_after_fetching_the_stored_tree(
                                               "text": "three"}))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
     out = capsys.readouterr().out
 
     assert "History: 1 Session pushed" in out
@@ -248,14 +249,14 @@ def test_a_first_push_of_a_session_fetches_nothing(pushed, tmp_path, capsys,
     def boom(*args, **kwargs):
         raise AssertionError("a Session with no Index entry was fetched")
     real_get_session = archive.get_session
-    monkeypatch.setattr(sync.archive, "get_session", boom)
+    monkeypatch.setattr(archive, "get_session", boom)
     capsys.readouterr()
     try:
-        assert sync.push(ns(apply=True), pushed.home_a) == 0
+        assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
     finally:
         # restored by hand, not undo(): the monkeypatch instance is shared
         # with the autouse keyring fixture, and undo() would strip that too
-        monkeypatch.setattr(sync.archive, "get_session", real_get_session)
+        monkeypatch.setattr(archive, "get_session", real_get_session)
     out = capsys.readouterr().out
 
     assert "History: 1 Session pushed" in out
@@ -268,7 +269,7 @@ def test_a_shorter_local_main_is_skipped(pushed, tmp_path, capsys):
                     pushed.dest_spec, "machine-b")
     _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_session(pushed)[1] == blob_before
@@ -286,7 +287,7 @@ def test_push_with_an_identical_main_but_a_changed_tree_replaces(
     (subtree / "journal.jsonl").write_text(jline({"step": 1}))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
     out = capsys.readouterr().out
 
     assert "History: 1 Session pushed" in out
@@ -321,7 +322,7 @@ def test_a_push_never_deletes_a_stored_subtree_its_main_says_nothing_about(
     subtree = main_path(pushed.home_a).parent / UUID_1 / "subagents"
     subtree.mkdir(parents=True)
     (subtree / "journal.jsonl").write_text(jline({"step": 1}))
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
     journal = UUID_1 + "/subagents/journal.jsonl"
     assert journal in stored_names(pushed)
 
@@ -330,7 +331,7 @@ def test_a_push_never_deletes_a_stored_subtree_its_main_says_nothing_about(
                     pushed.dest_spec, "machine-b")
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert journal in stored_names(pushed), \
@@ -347,19 +348,19 @@ def test_pulling_first_brings_down_the_subtree_the_push_refused_over(
     subtree = main_path(pushed.home_a).parent / UUID_1 / "subagents"
     subtree.mkdir(parents=True)
     (subtree / "journal.jsonl").write_text(jline({"step": 1}))
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
 
     home_b = linked(tmp_path, "home_sub_pull", ["one", "two"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     landed = main_path(home_b).parent / UUID_1 / "subagents" / "journal.jsonl"
     assert landed.is_file(), \
         "pull declined to fetch a tree whose main Transcript matched"
 
     # and now the push it refused goes through, with nothing lost
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     assert UUID_1 + "/subagents/journal.jsonl" in stored_names(pushed)
 
 
@@ -376,7 +377,7 @@ def test_project_residue_follows_the_same_union_rule(pushed, tmp_path,
     memory.mkdir()
     (memory / "notes.md").write_text("line one\nline two\n")
     (memory / "only-on-a.md").write_text("only machine-a has this\n")
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
 
     home_b = linked(tmp_path, "home_res", ["one", "two"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
@@ -385,7 +386,7 @@ def test_project_residue_follows_the_same_union_rule(pushed, tmp_path,
     (b_memory / "notes.md").write_text("line one\n")   # a strict byte-prefix
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     master = keyring.fetch_master(home=pushed.home_a)
@@ -425,7 +426,7 @@ def test_a_transcript_that_vanishes_mid_push_is_reported_not_raised(
     history.members = vanish
     capsys.readouterr()
     try:
-        code = sync.push(ns(apply=True), pushed.home_a)
+        code = push_cmd.run(ns(apply=True), pushed.home_a)
     finally:
         history.members = real_members
     out = capsys.readouterr().out
@@ -440,13 +441,13 @@ def test_pull_then_append_then_push_round_trips(pushed, tmp_path, capsys):
     work (append), push - one rule for both directions, per ADR-0002."""
     home_b = empty_linked(tmp_path, "home_flow", pushed.home_a,
                           pushed.dest_spec, "machine-b")
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     main = main_path(home_b)
     main.write_text(main.read_text() + jline({"type": "user",
                                               "text": "from b"}))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert "History: 1 Session pushed" in out
@@ -482,7 +483,7 @@ def test_an_empty_local_main_is_behind_rather_than_ahead(pushed, tmp_path,
     _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_texts(pushed) == ["one", "two"], \
@@ -501,7 +502,7 @@ def test_equal_length_divergence_is_refused(pushed, tmp_path, capsys):
     assert len(canon) == len(main_before) and canon != main_before
 
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_session(pushed)[1] == blob_before, \
@@ -525,7 +526,7 @@ def test_a_main_size_the_stored_object_contradicts_falls_back_to_the_bytes(
     _, blob_before, _ = stored_session(pushed)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_session(pushed)[1] == blob_before
@@ -547,7 +548,7 @@ def test_an_index_entry_naming_no_object_skips_rather_than_overwrites(
     archive.save_index(dest, keyring.fetch_master(home=pushed.home_a), index)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert dest.read(key_before) == blob_before, \
@@ -571,7 +572,7 @@ def test_a_replayed_index_cannot_talk_the_slow_path_into_an_overwrite(
     """
     home_b = linked(tmp_path, "home_replay", ["one", "two"], pushed.home_a,
                     pushed.dest_spec, "machine-b")
-    assert sync.push(ns(apply=True), home_b) == 0  # identical: unchanged, but
+    assert push_cmd.run(ns(apply=True), home_b) == 0  # identical: unchanged, but
     index_key = pushed.root / "carryon" / "index.enc"   # the revision is read
     stale = index_key.read_bytes()
 
@@ -579,7 +580,7 @@ def test_a_replayed_index_cannot_talk_the_slow_path_into_an_overwrite(
     main.write_text(main.read_text()
                     + jline({"type": "user", "text": "three"})
                     + jline({"type": "user", "text": "four"}))
-    assert sync.push(ns(apply=True), pushed.home_a) == 0
+    assert push_cmd.run(ns(apply=True), pushed.home_a) == 0
     _, blob_before, _ = stored_session(pushed)
     # the objects are left exactly as they are; only the Index goes back
     index_key.write_bytes(stale)
@@ -589,7 +590,7 @@ def test_a_replayed_index_cannot_talk_the_slow_path_into_an_overwrite(
                       + jline({"type": "user", "text": "b's own line"}))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stored_session(pushed)[1] == blob_before, \
@@ -615,21 +616,21 @@ def test_an_interrupted_push_cannot_talk_a_later_one_into_an_overwrite(
     """
     home_b = linked(tmp_path, "home_interrupt", ["one", "two"],
                     pushed.home_a, pushed.dest_spec, "machine-b")
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
 
     # machine-a appends and pushes, but the network dies before save_index
     main = main_path(pushed.home_a)
     main.write_text(main.read_text() + jline({"type": "user", "text": "three"}))
-    real_save = sync.archive.save_index
+    real_save = archive.save_index
 
     def die(*args, **kwargs):
         raise SystemExit("the Destination went away")
-    sync.archive.save_index = die
+    archive.save_index = die
     try:
         with pytest.raises(SystemExit):
-            sync.push(ns(apply=True), pushed.home_a)
+            push_cmd.run(ns(apply=True), pushed.home_a)
     finally:
-        sync.archive.save_index = real_save
+        archive.save_index = real_save
     blob_before = history_objects(pushed.root)
 
     b_main = main_path(home_b)
@@ -637,7 +638,7 @@ def test_an_interrupted_push_cannot_talk_a_later_one_into_an_overwrite(
                       + jline({"type": "user", "text": "b's own line"}))
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert history_objects(pushed.root) == blob_before, \
@@ -659,7 +660,7 @@ def test_a_deleted_index_makes_a_pull_refuse_not_silently_no_op(
                           pushed.dest_spec, "machine-b")
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
 
     assert "Index" in str(exc.value)
     assert not (home_b / ".claude" / "projects").exists(), \
@@ -679,7 +680,7 @@ def test_a_deleted_index_refuses_a_push_with_no_high_water_mark(
                     pushed.dest_spec, "machine-b")
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home_b)
+        push_cmd.run(ns(apply=True), home_b)
 
     assert "Index" in str(exc.value)
     assert {p.name: p.read_bytes()
@@ -778,7 +779,7 @@ def test_a_destination_dying_at_the_setup_catalogue_does_not_abort_the_pull(
     # status saying the Setup half did not land, which is the whole point of
     # skipping instead of raising - the report survives AND a script can see
     # that it is short.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert main_path(home_b).is_file(), "the History half did not land"
@@ -801,7 +802,7 @@ def test_a_destination_dying_while_serving_a_session_is_a_skip_not_an_abort(
     # Flagged, not raised: a finished pull reports its shortfall in the
     # exit code (ADR-0012) so sync's push half still runs - which is the
     # very property this test is about, one command up.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert "History: " in out, "the pull died before its summary"
@@ -821,7 +822,7 @@ def test_a_destination_dying_while_laying_out_the_setup_is_one_refusal(
     dying_destination(monkeypatch, "setup-read")
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert main_path(home_b).is_file(), "the History half did not land"

@@ -64,7 +64,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import capture, config, discovery, history, keyring, rekey, sync  # noqa: E402
+from carryon import capture, config, discovery, history, keyring, rekey  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests import capturing  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
@@ -185,7 +186,7 @@ def leg_handpicked_tree(tmp_path):
     write_config(home, carry=["~/.mytool"])
     cfg = config.load(home)
     return _capture_outcome(home, tmp_path / "setup", ".mytool/notes.md",
-                            effective=sync._effective_adapters(cfg, home))
+                            effective=common.effective_adapters(cfg, home))
 
 
 def leg_handpicked_file(tmp_path):
@@ -197,7 +198,7 @@ def leg_handpicked_file(tmp_path):
     write_config(home, carry=["~/decoy"])
     cfg = config.load(home)
     return _capture_outcome(home, tmp_path / "setup", "decoy",
-                            effective=sync._effective_adapters(cfg, home))
+                            effective=common.effective_adapters(cfg, home))
 
 
 def _history_outcome(home, named):
@@ -359,7 +360,7 @@ def test_push_names_the_withheld_hard_link_and_still_pushes(tmp_path, capsys):
     # init refuses over a machine that already holds a key, and this home was
     # built with the stand-in planted; let init mint the real one.
     (home / ".carryon" / "master.key").unlink()
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     # The real fallback key this init just wrote, not the stand-in above:
     # linking the genuine article is the only way to be sure nothing about
     # the plant is special. It is hard-linked AFTER init, because writing
@@ -369,7 +370,7 @@ def test_push_names_the_withheld_hard_link_and_still_pushes(tmp_path, capsys):
     secret = key.read_text().strip()
     os.link(key, project_root(home) / UUID_A / "notes.md")
 
-    code = sync.push(ns(apply=True, category="history"), home)
+    code = push_cmd.run(ns(apply=True, category="history"), home)
     report = capsys.readouterr().out
 
     assert code == 0, "one link in one project refused a whole History"
@@ -619,7 +620,7 @@ def test_a_push_that_cannot_answer_about_its_own_state_carries_nothing(
     os.chmod(str(home / ".carryon"), SEARCH_ONLY)
 
     try:
-        code = sync.push(ns(apply=True), home)
+        code = push_cmd.run(ns(apply=True), home)
         report = capsys.readouterr().out
     finally:
         os.chmod(str(home / ".carryon"), 0o700)
@@ -1128,8 +1129,8 @@ def setup_archive(tmp_path):
     """machine-a pushes a Setup; machine-b is paired and about to pull."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="config,capability,knowledge"),
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="config,capability,knowledge"),
                      home_a) == 0
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
@@ -1151,7 +1152,7 @@ def test_an_ordinary_setup_backup_still_works(tmp_path, capsys):
     and the copy ADR-0002 promises is recoverable is on disk and named."""
     _, home_b = setup_archive(tmp_path)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     report = capsys.readouterr().out
 
     assert (home_b / ".claude" / "settings.json").read_text() == \
@@ -1175,7 +1176,7 @@ def test_a_link_above_the_backup_directory_is_not_written_through(tmp_path,
     (home_b / ".carryon").mkdir(exist_ok=True)
     (home_b / ".carryon" / "backups").symlink_to(victim)
 
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     report = capsys.readouterr().out
 
     assert not [p for p in victim.rglob("*") if p.is_file()], \
@@ -1198,9 +1199,9 @@ def test_a_link_at_the_backup_destination_is_not_written_through(
     pinned = home_b / ".carryon" / "backups" / "pinned"
     (pinned / ".claude").mkdir(parents=True)
     (pinned / ".claude" / "settings.json").symlink_to(managed)
-    monkeypatch.setattr(sync, "_backup_root", lambda home: pinned)
+    monkeypatch.setattr(common, "backup_root", lambda home: pinned)
 
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     report = capsys.readouterr().out
 
     assert managed.read_text() == MANAGED, \
@@ -1215,11 +1216,11 @@ def test_two_pulls_in_the_same_second_keep_both_backups(tmp_path,
     second overwrites. crypto.new_stamp already argues the case one object
     over: a timestamp is only as fine as the clock it is read from."""
     _, home_b = setup_archive(tmp_path)
-    monkeypatch.setattr(sync, "_utc_now", lambda: "2026-07-31T00:00:00Z")
+    monkeypatch.setattr(common, "utc_now", lambda: "2026-07-31T00:00:00Z")
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     (home_b / ".claude" / "settings.json").write_text('{"model": "second"}')
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
 
     saved = {p.read_text() for p in backups_of(home_b)
              if p.name == "settings.json"}

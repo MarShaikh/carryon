@@ -39,7 +39,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import capture, cli, config, keyring, sync  # noqa: E402
+from carryon import capture, cli, config, keyring  # noqa: E402
+from carryon.commands import common, init as init_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests import capturing  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402
@@ -138,7 +139,7 @@ def test_a_handpicked_hard_link_to_the_key_is_refused(tmp_path):
 
     cfg = config.load(home)
     code, _ = capturing.run(out=out, dry=False, home=home,
-                            adapters=sync._effective_adapters(cfg, home))
+                            adapters=common.effective_adapters(cfg, home))
 
     assert not key_bytes_under(out)
     assert code != 0
@@ -167,7 +168,7 @@ def test_a_hard_link_never_reaches_the_archives_plaintext_half(tmp_path):
     published beside the History it opens."""
     home = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="laptop"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="laptop"), home)
     # The real fallback key this init just wrote, not a stand-in: what makes
     # the leak invisible is that the file holds bare hex, and hard-linking the
     # genuine article is the only way to be sure nothing here is special.
@@ -175,7 +176,7 @@ def test_a_hard_link_never_reaches_the_archives_plaintext_half(tmp_path):
     secret = key.read_text().strip()
     os.link(key, home / ".claude" / "commands" / "notes.md")
 
-    code = sync.push(ns(apply=True, category="config,capability,knowledge"),
+    code = push_cmd.run(ns(apply=True, category="config,capability,knowledge"),
                      home)
 
     assert code != 0
@@ -224,7 +225,7 @@ def test_a_member_link_out_of_home_in_a_handpicked_tree_is_refused(tmp_path,
 
     cfg = config.load(home)
     code, _ = capturing.run(out=out, dry=False, home=home,
-                            adapters=sync._effective_adapters(cfg, home))
+                            adapters=common.effective_adapters(cfg, home))
     report = capsys.readouterr().out
 
     assert not files_containing(out, "not this machine's to publish"), \
@@ -263,9 +264,9 @@ def test_a_member_link_out_of_home_never_reaches_the_archive(tmp_path):
     (home / ".claude" / "commands" / "notes.md").symlink_to(
         outside / "loot.txt")
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="laptop"), home)
+    init_cmd.run(ns(dest=str(dest_root), machine="laptop"), home)
 
-    code = sync.push(ns(apply=True, category="config,capability,knowledge"),
+    code = push_cmd.run(ns(apply=True, category="config,capability,knowledge"),
                      home)
 
     assert code != 0

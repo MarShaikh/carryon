@@ -31,7 +31,8 @@ from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import cli, config, destinations, keyring, prompting  # noqa: E402
 from carryon.model import Config  # noqa: E402
-from carryon import sync  # noqa: E402
+from carryon import pairing  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
 PAIR_CODE = re.compile(r"--join ([A-Z0-9]{4}(?:-[A-Z0-9]{4}){3})")
@@ -63,9 +64,9 @@ def paired_archive(tmp_path, capsys):
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=spec, machine="machine-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=spec, machine="machine-a"), home_a) == 0
     capsys.readouterr()
-    sync.pair(ns(), home_a)
+    pair_cmd.run(ns(), home_a)
     code = PAIR_CODE.search(capsys.readouterr().out).group(1)
     return home_a, spec, code
 
@@ -102,7 +103,7 @@ def assert_nothing_stored(home, before):
 def assert_code_intact(tmp_path, spec, code, home_a):
     """The code still joins, on a machine with nothing in the way."""
     home = bare_home(tmp_path, "home_check")
-    assert sync.init(ns(join=code, dest=spec, machine="checker"), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec, machine="checker"), home) == 0
     assert keyring.fetch_master(home=home) == \
         keyring.fetch_master(home=home_a)
 
@@ -139,7 +140,7 @@ def test_a_kept_config_is_used_and_left_byte_for_byte(
     home = bare_home(tmp_path)
     original = kept_config(home, spec)
 
-    assert sync.init(ns(join=code), home) == 0
+    assert init_cmd.run(ns(join=code), home) == 0
     out = capsys.readouterr().out
 
     assert fs.config_path(home).read_bytes() == original
@@ -155,7 +156,7 @@ def test_the_kept_name_wins_over_a_hostname_no_machine_may_be(
     original = kept_config(home, spec)
     monkeypatch.setattr("socket.gethostname", lambda: "bad/name")
 
-    assert sync.init(ns(join=code), home) == 0
+    assert init_cmd.run(ns(join=code), home) == 0
     assert fs.config_path(home).read_bytes() == original
 
 
@@ -167,7 +168,7 @@ def test_the_high_water_mark_is_recorded_under_the_configs_spelling(
     home = tmp_path  # so that '~/archive' is the founded Archive
     kept_config(home, "~/archive")
 
-    assert sync.init(ns(join=code, dest=spec), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec), home) == 0
     assert state.load(home, "~/archive").revision >= 1
     assert state.load(home, spec).revision == 0
 
@@ -178,7 +179,7 @@ def test_without_a_terminal_or_dest_a_kept_config_is_enough(
     home = bare_home(tmp_path)
     kept_config(home, spec)
 
-    assert sync.init(ns(join=code), home) == 0
+    assert init_cmd.run(ns(join=code), home) == 0
     assert "needs --dest" not in capsys.readouterr().out
 
 
@@ -189,7 +190,7 @@ def test_a_kept_config_asks_nothing_even_at_a_terminal(
     kept_config(home, spec)
     prompts = a_terminal(monkeypatch)
 
-    assert sync.init(ns(join=code), home) == 0
+    assert init_cmd.run(ns(join=code), home) == 0
     assert not prompts, "the config already answers the Destination question"
 
 
@@ -206,7 +207,7 @@ def test_a_dest_that_disagrees_is_refused_and_the_code_survives(
     reads = destination_reads(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code, dest=elsewhere), home)
+        init_cmd.run(ns(join=code, dest=elsewhere), home)
 
     message = str(exc.value)
     assert "--dest" in message and elsewhere in message and spec in message
@@ -227,7 +228,7 @@ def test_a_machine_that_disagrees_is_refused_and_the_code_survives(
     reads = destination_reads(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code, machine="other-name"), home)
+        init_cmd.run(ns(join=code, machine="other-name"), home)
 
     message = str(exc.value)
     assert "--machine" in message and "other-name" in message
@@ -242,7 +243,7 @@ def test_agreeing_flags_are_fine(tmp_path, monkeypatch, capsys):
     home = bare_home(tmp_path)
     original = kept_config(home, spec)
 
-    assert sync.init(ns(join=code, dest=spec, machine="laptop-name"),
+    assert init_cmd.run(ns(join=code, dest=spec, machine="laptop-name"),
                      home) == 0
     assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == keyring.fetch_master(home=home_a)
@@ -257,7 +258,7 @@ def test_a_dest_spelt_differently_but_naming_the_same_place_agrees(
     home = tmp_path  # so that '~/archive' is the Archive
     original = kept_config(home, "~/archive")
 
-    assert sync.init(ns(join=code, dest=spec), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec), home) == 0
     assert fs.config_path(home).read_bytes() == original
 
 
@@ -273,7 +274,7 @@ def test_a_config_with_no_destination_is_built_on(
     cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
-    assert sync.init(ns(join=code, dest=spec), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec), home) == 0
     out = capsys.readouterr().out
 
     after = config.load(home)
@@ -293,7 +294,7 @@ def test_a_config_with_no_destination_takes_a_given_machine(
     cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
-    assert sync.init(ns(join=code, dest=spec, machine="new-name"), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec, machine="new-name"), home) == 0
     after = config.load(home)
     assert after.machine == "new-name"
     assert after.excludes == (".cursor/*",)
@@ -306,7 +307,7 @@ def test_a_bad_hostname_is_still_refused_before_the_code_is_spent(
     before = snapshot(home)
     with monkeypatch.context() as patched, pytest.raises(SystemExit) as exc:
         patched.setattr("socket.gethostname", lambda: "bad/name")
-        sync.init(ns(join=code, dest=spec), home)
+        init_cmd.run(ns(join=code, dest=spec), home)
 
     assert "machine name" in str(exc.value)
     assert_nothing_stored(home, before)
@@ -329,7 +330,7 @@ def test_a_config_that_will_not_load_says_to_fix_or_remove_it(
     prompts = a_terminal(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code, machine="good"), home)
+        init_cmd.run(ns(join=code, machine="good"), home)
 
     message = str(exc.value)
     assert str(path) in message
@@ -353,7 +354,7 @@ def test_a_malformed_code_still_fails_first(tmp_path, monkeypatch):
     path.write_text("not json")
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join="ABCD-EFGH"), home)
+        init_cmd.run(ns(join="ABCD-EFGH"), home)
     assert "pairing code" in str(exc.value)
 
 
@@ -370,7 +371,7 @@ def test_a_config_that_cannot_be_written_leaves_no_key(
     monkeypatch.setattr(config, "save", full_disk)
 
     with pytest.raises(SystemExit):
-        sync.init(ns(join=code, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(join=code, dest=spec, machine="machine-b"), home)
 
     assert keyring.fetch_master(home=home) is None
 
@@ -382,7 +383,7 @@ def test_with_no_config_join_writes_a_fresh_one(tmp_path, monkeypatch, capsys):
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
 
-    assert sync.init(ns(join=code, dest=spec, machine="machine-b"), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec, machine="machine-b"), home) == 0
     out = capsys.readouterr().out
 
     after = config.load(home)
@@ -398,7 +399,7 @@ def test_plain_init_still_writes_a_fresh_config(tmp_path, monkeypatch, capsys):
     cfg = dataclasses.replace(cfg, excludes=[".cursor/*"])
     config.save(cfg, home)
 
-    assert sync.init(ns(dest=str(tmp_path / "new"), machine="m"), home) == 0
+    assert init_cmd.run(ns(dest=str(tmp_path / "new"), machine="m"), home) == 0
     after = config.load(home)
     assert after.destination == str(tmp_path / "new")
     assert after.excludes == ()
@@ -430,7 +431,7 @@ def test_a_mark_ahead_of_the_pairing_revision_is_warned_about(
     kept_config(home, spec)
     record_revision(home, spec, 50)
 
-    assert sync.init(ns(join=code), home) == 0
+    assert init_cmd.run(ns(join=code), home) == 0
     out = capsys.readouterr().out
     assert "warning:" in out and "revision 50" in out
 
@@ -443,13 +444,13 @@ def test_no_blob_at_a_kept_destination_names_the_config(
     _, _, code = paired_archive(tmp_path, capsys)
     other_home = bare_home(tmp_path, "home_other")
     other = str(tmp_path / "other-archive")
-    assert sync.init(ns(dest=other, machine="other"), other_home) == 0
-    sync.pair(ns(), other_home)  # so that Archive holds objects of its own
+    assert init_cmd.run(ns(dest=other, machine="other"), other_home) == 0
+    pair_cmd.run(ns(), other_home)  # so that Archive holds objects of its own
     home = bare_home(tmp_path)
     kept_config(home, other)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code), home)
+        init_cmd.run(ns(join=code), home)
 
     message = str(exc.value)
     assert "no pairing blob" in message
@@ -465,7 +466,7 @@ def test_no_archive_at_a_kept_destination_names_the_config(
     kept_config(home, str(empty))
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code), home)
+        init_cmd.run(ns(join=code), home)
 
     message = str(exc.value)
     assert "no Archive at" in message
@@ -479,7 +480,7 @@ def test_needs_dest_says_the_code_is_still_good(tmp_path, monkeypatch,
     home = bare_home(tmp_path)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code), home)
+        init_cmd.run(ns(join=code), home)
 
     message = str(exc.value)
     assert "needs --dest" in message
@@ -494,7 +495,7 @@ def test_a_good_code_says_so_before_anything_else(tmp_path, monkeypatch,
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
 
-    assert sync.init(ns(join=code, dest=spec, machine="machine-b"), home) == 0
+    assert init_cmd.run(ns(join=code, dest=spec, machine="machine-b"), home) == 0
     out = capsys.readouterr().out
 
     where = destinations.from_spec(spec, home).describe()
@@ -511,10 +512,10 @@ def test_an_expired_code_never_says_accepted(tmp_path, monkeypatch, capsys):
     _, spec, code = paired_archive(tmp_path, capsys)
     home = bare_home(tmp_path)
     # A lifetime below zero rather than a clock moved for the whole process.
-    monkeypatch.setattr(sync, "PAIRING_TTL_SECONDS", -1)
+    monkeypatch.setattr(pairing, "PAIRING_TTL_SECONDS", -1)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=code, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(join=code, dest=spec, machine="machine-b"), home)
     assert "expired" in str(exc.value)
     assert "accepted" not in capsys.readouterr().out
 
@@ -526,6 +527,6 @@ def test_a_code_that_will_not_unwrap_never_says_accepted(
     wrong = code[:-1] + ("A" if code[-1] != "A" else "B")
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(join=wrong, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(join=wrong, dest=spec, machine="machine-b"), home)
     assert "wrong or expired code" in str(exc.value)
     assert "accepted" not in capsys.readouterr().out

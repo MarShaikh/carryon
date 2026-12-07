@@ -40,7 +40,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import config, fs, history, rekey, sync  # noqa: E402
+from carryon import config, fs, history, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon import stored_setup as ss  # noqa: E402
 from carryon.model import Config, CONFIG  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
@@ -125,7 +126,7 @@ ATTACKER_BYTES = "deadbeef" * 8 + "\n"
 
 def push_setup(home, tmp_path, capsys=None):
     """An applied Setup-only push, with its report."""
-    code = sync.push(ns(apply=True, category=SETUP_CATEGORIES), home)
+    code = push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home)
     return code, (capsys.readouterr().out if capsys else "")
 
 
@@ -137,7 +138,7 @@ def test_capture_refuses_a_link_one_component_inside_a_handpicked_tree(
     copies the key's bytes into the plaintext Setup, under a report that says
     'SECRET SCAN: clean' because bare hex matches no pattern."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     key_file = home / ".carryon" / "master.key"
     assert key_file.is_file(), "this test needs the fallback file key"
     key_hex = key_file.read_text().strip()
@@ -163,7 +164,7 @@ def test_capture_refuses_a_link_inside_an_adapter_declared_tree(tmp_path,
     """No handpicking involved: the same link inside ~/.claude/commands, which
     an adapter declares, never reaches config.py's guard at all."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     key_file = home / ".carryon" / "master.key"
     key_hex = key_file.read_text().strip()
     (home / ".claude" / "commands" / "notes.md").symlink_to(key_file)
@@ -184,7 +185,7 @@ def test_capture_still_reads_through_a_link_that_stays_out_of_state(tmp_path,
     ~/.carryon are refused, and a Setup with an ordinary link in it still
     goes."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     (home / "notes").mkdir()
     (home / "notes" / "real.md").write_text("carried through the link\n")
     (home / ".claude" / "commands" / "linked.md").symlink_to(
@@ -263,7 +264,7 @@ def test_restore_refuses_a_case_variant_of_carryon_state(paired, capsys):
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
     before = (paired.home_b / ".carryon" / "master.key").read_bytes()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / "master.key").read_bytes() == before
@@ -298,7 +299,7 @@ def test_restore_symlink_into_carryon_state_leaves_the_key_untouched(
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
     before = (paired.home_b / ".carryon" / "master.key").read_bytes()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / "master.key").read_bytes() == before
@@ -318,7 +319,7 @@ def test_pull_force_never_writes_into_carryon_state(paired, capsys):
                  files={"claude/commands/ship.md": GOOD_COMMAND})
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not (paired.home_b / ".carryon" / "ship.md").exists(), \
@@ -352,7 +353,7 @@ def test_force_never_writes_through_a_link_below_the_item_root(paired, capsys,
                  files={"claude/commands/sub/" + member: ATTACKER_BYTES})
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / member).read_bytes() == before, \
@@ -372,7 +373,7 @@ def test_force_never_writes_through_a_leaf_link(paired, capsys):
                  files={"claude/commands/notes.md": ATTACKER_BYTES})
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert (paired.home_b / ".carryon" / "master.key").read_bytes() == before
@@ -393,7 +394,7 @@ def test_force_still_writes_an_ordinary_member_through_a_dotfiles_link(
                  files={"claude/commands/ship.md": GOOD_COMMAND})
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True, force=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), paired.home_b) == 0
     capsys.readouterr()
 
     assert (owned / "ship.md").read_text() == GOOD_COMMAND
@@ -530,7 +531,7 @@ def test_a_linked_directory_into_state_inside_a_captured_tree_is_refused(
     content today - and is refused anyway. What the walk happens to do with a
     link is not something the state rule should depend on."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     (home / ".claude" / "commands" / "sub").symlink_to(home / ".carryon")
     capsys.readouterr()
 

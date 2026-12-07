@@ -62,7 +62,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state  # noqa: E402
 from carryon import tars  # noqa: E402
-from carryon import archive, cli, config, crypto, keyring, rekey, sync  # noqa: E402
+from carryon import archive, cli, config, crypto, keyring, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from carryon.destinations.git_repo import GitDestination  # noqa: E402
@@ -305,12 +306,12 @@ def journey(tmp_path, capsys):
     """Stage 1-2: home A initialised and pushed to a directory Destination."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
     recovery = re.search(RECOVERY_KEY, capsys.readouterr().out).group(0)
     assert (home_a / ".carryon" / "master.key").is_file(), \
         "the temp HOME uses the fallback keyring file"
 
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_out = capsys.readouterr().out
     return types.SimpleNamespace(
         home_a=home_a, dest_spec=dest_spec, recovery=recovery,
@@ -321,11 +322,11 @@ def journey(tmp_path, capsys):
 @pytest.fixture
 def joined(tmp_path, journey, capsys):
     """Stage 3-4 setup: pair on A, join as B, then give B its local History."""
-    assert sync.pair(ns(), journey.home_a) == 0
+    assert pair_cmd.run(ns(), journey.home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     home_b = build_home_b(tmp_path)
-    assert sync.init(ns(dest=journey.dest_spec, join=code, machine="box-b"),
+    assert init_cmd.run(ns(dest=journey.dest_spec, join=code, machine="box-b"),
                      home_b) == 0
     capsys.readouterr()
     journey.home_b = home_b
@@ -476,7 +477,7 @@ def test_second_push_uploads_zero_new_session_objects(journey, capsys):
         + journey.dest.list("carryon/projects/")
     before = {k: journey.dest.read(k) for k in keys}
 
-    assert sync.push(ns(apply=True), journey.home_a) == 0
+    assert push_cmd.run(ns(apply=True), journey.home_a) == 0
     out = capsys.readouterr().out
 
     assert journey.dest.list("carryon/sessions/") \
@@ -509,7 +510,7 @@ def test_the_pairing_code_publishes_only_its_locator_half(journey, capsys):
     the Archive for the other ten characters before checking that they, and
     nothing else, open the blob.
     """
-    assert sync.pair(ns(), journey.home_a) == 0
+    assert pair_cmd.run(ns(), journey.home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
     canon = code.replace("-", "")
     assert len(canon) == CODE_CHARS
@@ -554,7 +555,7 @@ def test_pull_lands_a_history_rekeyed_and_unions_with_b(joined, capsys):
 
     # 2, not 0: U3 lands divergent below, and a landed divergence is
     # ADR-0012's exit code (`2 if apply else 1`).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     # A's Sessions land under B's re-derived project dirs, every member
@@ -601,12 +602,12 @@ def test_second_pull_is_a_no_op_on_the_agent_trees(joined, capsys):
     # 2 on both pulls: U3 is divergent and stays divergent, and each pull
     # says so in its status - ADR-0012's exit code, which is exactly what
     # keeps a loop of syncs from reading as converged when it is not.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
     claude_before = tree_state(home_b / ".claude")
     conflicts_before = tree_state(home_b / ".carryon" / "conflicts")
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert tree_state(home_b / ".claude") == claude_before
@@ -635,7 +636,7 @@ def test_a_session_served_at_another_sessions_key_is_withheld_and_flagged(
     dest.write(index.sessions[U2].obj,
                dest.read(index.sessions[U1].obj))
 
-    assert sync.pull(ns(apply=True), joined.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), joined.home_b) == 2
     out = capsys.readouterr().out
     assert "does not authenticate" in out
     landed = list((joined.home_b / ".claude").rglob(U2 + ".jsonl"))
@@ -657,12 +658,12 @@ def test_pushing_back_from_b_leaves_neither_machines_home_in_the_archive(
     allowed to overwrite A's (ADR-0002's union rule, mirrored onto push).
     """
     # 2: U3 lands divergent - ADR-0012's exit code.
-    assert sync.pull(ns(apply=True), joined.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), joined.home_b) == 2
     capsys.readouterr()
     untouched = {key: joined.dest.read(key)
                  for key in joined.dest.list(archive.SESSIONS_PREFIX)}
 
-    assert sync.push(ns(apply=True), joined.home_b) == 0
+    assert push_cmd.run(ns(apply=True), joined.home_b) == 0
     out = capsys.readouterr().out
     assert "History: 1 Session pushed (2 unchanged, 1 skipped)" in out
     assert U3 in out, "the skipped divergent Session is named"
@@ -702,7 +703,7 @@ def test_recovery_key_alone_reopens_the_index(journey):
     keyring.forget_master(home=journey.home_a)
     assert keyring.fetch_master(home=journey.home_a) is None
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), journey.home_a)
+        push_cmd.run(ns(apply=True), journey.home_a)
     assert "master key" in str(exc.value)
 
     master = crypto.parse_recovery_key(journey.recovery)
@@ -827,7 +828,7 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     # landed, so an unopenable object is a thing-to-look-at (a code), not a
     # refusal (a raise) - and under sync the old SystemExit meant one
     # corrupt stored object stopped the push half forever (ADR-0012).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     # -- it finished: the report reached its summary, and said so ------------
@@ -899,7 +900,7 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
     #    pull must not move it on the tenth either. Only an end-to-end run can
     #    ask this: it is a statement about two pulls, not about either one.
     claude_before = tree_state(home_b / ".claude")
-    assert sync.pull(ns(apply=True), home_b) == 2, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 2, \
         "the second pull stopped flagging the same damage (ADR-0012's code)"
     second = capsys.readouterr().out
     assert tree_state(home_b / ".claude") == claude_before, \
@@ -932,7 +933,7 @@ def test_a_hostile_destination_cannot_stop_or_poison_a_pull(joined, capsys):
                 f"the secret was written into {tree.name}/{rel}"
 
     # -- and the next push does not carry either of them up ------------------
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     capsys.readouterr()
     for key, data in carried_bytes(joined.archive_root).items():
         assert SECRET.encode() not in data, f"the secret reached {key}"
@@ -1053,7 +1054,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     cfg = dataclasses.replace(cfg, carry=["~/vault"])
     config.save(cfg, home)
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
     assert "carryon's own state" in str(exc.value)
     capsys.readouterr()
     assert carried_bytes(journey.archive_root) == before, \
@@ -1066,7 +1067,7 @@ def test_a_handpicked_path_resolving_into_carryon_state_is_refused(
     (tool / "cfg.json").symlink_to(home / ".carryon" / "master.key")
     cfg = dataclasses.replace(cfg, carry=["~/.mytool"])
     config.save(cfg, home)
-    assert sync.push(ns(apply=True), home) == 2
+    assert push_cmd.run(ns(apply=True), home) == 2
     out = capsys.readouterr().out
     assert "Setup: not pushed - carryon won't carry these paths:" in out
     assert "reads carryon's own state" in out
@@ -1124,7 +1125,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
     """
     home_b = joined.home_b
     # 2: U3 lands divergent - ADR-0012's exit code.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
 
     app = (home_b / ".claude" / "projects"
@@ -1138,7 +1139,7 @@ def test_a_push_from_behind_never_shortens_the_archives_session(
     entry_before = archive.load_index(joined.dest, master).sessions[U1]
     blob_before = joined.dest.read(entry_before.obj)
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     # said by name: U1 skipped as behind, U3 skipped as divergent, B's own
@@ -1280,7 +1281,7 @@ def test_a_hard_link_to_the_key_in_a_session_tree_reaches_neither_machine(
     os.link(home_a / ".carryon" / "master.key", planted)
     assert planted.stat().st_nlink > 1, "the plant is not a second name"
 
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_out = capsys.readouterr().out
 
     # named where it was met, and the Session carried anyway (ADR-0001)
@@ -1300,7 +1301,7 @@ def test_a_hard_link_to_the_key_in_a_session_tree_reaches_neither_machine(
     # way, and a landed divergence is ADR-0012's exit code. The plant itself
     # contributes nothing to it - the member was withheld at push, so there
     # is no stolen.jsonl in the Archive to land.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     pull_out = capsys.readouterr().out
     key_bytes_absent("the pull report", pull_out.encode("utf-8"), spellings)
     for rel, data in carried_bytes(home_b).items():
@@ -1359,7 +1360,7 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
     joined.dest.delete(archive.INDEX_KEY)
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
     first = capsys.readouterr().out
     assert archive.INDEX_KEY in str(exc.value), \
         "the refusal does not name the object that went missing"
@@ -1383,7 +1384,7 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
         "the stored Setup is what this leg is about; it must still be there"
 
     with pytest.raises(SystemExit) as swept:
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
     second = capsys.readouterr().out
     assert "deleted at the Destination" in str(swept.value), \
         "an emptied Archive read as one that never had an Index"
@@ -1398,14 +1399,14 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
     # would re-seal an empty catalogue as the current one.
     archive_before = carried_bytes(joined.archive_root)
     with pytest.raises(SystemExit) as pushed:
-        sync.push(ns(apply=True), home_b)
+        push_cmd.run(ns(apply=True), home_b)
     capsys.readouterr()
     assert "refusing to push" in str(pushed.value)
     assert carried_bytes(joined.archive_root) == archive_before
 
     # The shape the mark cannot answer: a machine that has never read an Index
     # here at all. One paired by a carryon predating the revision in the
-    # pairing payload - a case sync._pairing_payload tolerates by name - or
+    # pairing payload - a case pairing.read_payload tolerates by name - or
     # one whose $HOME came back from a backup holds no mark, so the two
     # refusals above have nothing to fire on and the Setup is judged on what
     # the Archive alone can show.
@@ -1427,7 +1428,7 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
         honest[archive.setup_key("mac-a")], \
         "this arm judges the Setup the honest push sealed, unmodified"
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     unmarked = capsys.readouterr().out
     assert "Setup: not restored - " in unmarked, \
         "a sealed Setup with no Index behind it restored on an unmarked machine"
@@ -1469,7 +1470,7 @@ def test_a_deleted_index_never_downgrades_the_setup_restore(joined, capsys):
     # on the report lines below.
     for key, data in honest.items():
         joined.dest.write(key, data)
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
     assert "Setup: restored from machine 'mac-a'" in out
     assert "nothing in the encrypted Index vouches" not in out, \
@@ -1530,7 +1531,7 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
     (web / (U3 + ".jsonl")).unlink()
     os.link(repo / "u3.jsonl", web / (U3 + ".jsonl"))
 
-    assert sync.pull(ns(apply=True, verbose=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True, verbose=True), home_b) == 0
     out = capsys.readouterr().out
 
     # -- the links still stand and the repo behind them is untouched ---------
@@ -1568,7 +1569,7 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
     #    flag that writes through B's dotfiles-owned settings.json, so seeing
     #    that happen while the project repo stays untouched is what makes the
     #    claim about this leg rather than about a flag that never arrived.
-    assert sync.pull(ns(apply=True, force=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True, force=True), home_b) == 0
     forced = capsys.readouterr().out
     assert (home_b / "dotfiles" / "settings.json").read_text() == \
         '{"model": "opus"}', \
@@ -1580,7 +1581,7 @@ def test_a_restored_session_is_never_written_through_a_planted_link(
     assert "--force included" in forced
 
     # -- and a third pull is still deference, not a slow write-through -------
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     capsys.readouterr()
     assert tree_state(repo) == repo_before
 
@@ -1621,7 +1622,7 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
     # B catches up, so the two machines start from the same U1 tree and every
     # difference below is one they grew apart on afterwards. 2: B's own U3
     # lands divergent along the way - ADR-0012's exit code.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
     assert tree_state(app_a / U1).keys() == tree_state(app_b / U1).keys()
 
@@ -1639,19 +1640,19 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
     assert len(main_a.read_bytes()) < len(main_b.read_bytes())
 
     # B pushes first, so the Archive holds the longer main and B's journal.
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     assert f"  {U1} (claude-code): " not in capsys.readouterr().out, \
         "B was not ahead of the Archive, so this leg never reaches the union"
 
     # A pushes and is refused, by name, with the cure named too.
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_a = capsys.readouterr().out
     assert f"  {U1} (claude-code): " in push_a
     assert "run `carryon pull` first" in push_a, \
         "the skip did not tell the user what to do about it"
 
     # A does what it was told.
-    assert sync.pull(ns(apply=True, verbose=True), home_a) == 0
+    assert pull_cmd.run(ns(apply=True, verbose=True), home_a) == 0
     pull_a = capsys.readouterr().out
 
     # -- both journals survive, and A ends on the longer main ---------------
@@ -1675,7 +1676,7 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
     assert f"replace  {U1}" in pull_a
 
     # -- and the cure actually worked: A's push now goes through ------------
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_again = capsys.readouterr().out
     assert U1 not in push_again, \
         "'pull first' did not make the push that follows it possible"
@@ -1692,17 +1693,17 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
     #    cure, and the pull that follows has to make that cure real.
     memory_a = app_a / "memory" / "MEMORY.md"
     memory_a.write_text(memory_a.read_text() + "and a line only A wrote.\n")
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     push_b = capsys.readouterr().out
     assert "`carryon pull` first" in push_b, \
         "B was not behind on anything, so this leg tests nothing"
 
     # Still 2: U3 is still divergent, and every pull that meets it says so
     # (ADR-0012) - the union this leg is about is asserted on the tree below.
-    assert sync.pull(ns(apply=True, verbose=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True, verbose=True), home_b) == 2
     pull_b = capsys.readouterr().out
     assert (app_b / U1 / "subagents" / "only-on-a.jsonl").is_file(), \
         "a member the Archive held and this machine did not never landed"
@@ -1714,7 +1715,7 @@ def test_a_behind_machine_pulls_and_keeps_every_journal_only_it_had(
         "the 'pull first' it was just told to run cured nothing"
     assert f"replace  {U1}" in pull_b
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     push_b_again = capsys.readouterr().out
     assert "`carryon pull` first" not in push_b_again, \
         "pulling first did not make the push it named possible:\n" \
@@ -1808,7 +1809,7 @@ def test_a_damaged_archive_lands_everything_undamaged_and_names_the_rest(
 
     # 2, not a raise: the shortfall is flagged in the code once everything
     # else has landed (ADR-0012) - the raise starved sync's push half.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     # -- it finished: the report reached its summary -------------------------
@@ -1856,7 +1857,7 @@ def test_a_damaged_archive_lands_everything_undamaged_and_names_the_rest(
 
     # -- a second pull says the same, and moves nothing ----------------------
     claude_before = tree_state(home_b / ".claude")
-    assert sync.pull(ns(apply=True), home_b) == 2, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 2, \
         "the second pull stopped flagging the same damage (ADR-0012's code)"
     second = capsys.readouterr().out
     assert tree_state(home_b / ".claude") == claude_before, \
@@ -1887,10 +1888,10 @@ def test_a_push_over_a_damaged_archive_carries_the_rest_and_keeps_the_damage(
     # pushes its own Session on top of the damaged catalogue. The 2 is the
     # damage flagged (ADR-0012's code, not a raise) - which is exactly what
     # lets the push below happen at all under sync.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True), home_b) == 0
+    assert push_cmd.run(ns(apply=True), home_b) == 0
     push_out = capsys.readouterr().out
     assert U2 in push_out and r"\udcff" in push_out, \
         "the push never said which record it could not read"
@@ -1911,7 +1912,7 @@ def test_a_push_over_a_damaged_archive_carries_the_rest_and_keeps_the_damage(
         "a key no machine can use came back into the live catalogue"
 
     # -- and A, which still holds U2, heals the catalogue on its next push ---
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
     healed = archive.load_index(joined.dest, master)
     assert U2 in healed.sessions, \
@@ -1923,7 +1924,7 @@ def test_a_push_over_a_damaged_archive_carries_the_rest_and_keeps_the_damage(
     # code rather than a raise, like every shortfall a finished pull reports
     # (ADR-0012).
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     closing = capsys.readouterr().out.split("still has them:")[1]
     assert U1 in closing and U2 + r"\udcff" in closing, \
         "the closing sentence stopped naming the record no push could repair"
@@ -2017,7 +2018,7 @@ def test_a_damaged_state_file_stops_neither_a_push_nor_a_pull(
     # -- the push leg --------------------------------------------------------
     make(home_a / ".carryon" / "state.json")
     with time_limit(JOURNEY_LIMIT):
-        assert sync.push(ns(apply=True), home_a) == 0, \
+        assert push_cmd.run(ns(apply=True), home_a) == 0, \
             f"a state.json that is {name} refused a push"
     push_out = capsys.readouterr().out
     assert "History: " in push_out, \
@@ -2038,7 +2039,7 @@ def test_a_damaged_state_file_stops_neither_a_push_nor_a_pull(
     # the summary line proves the pull ran to the end.
     make(home_b / ".carryon" / "state.json")
     with time_limit(JOURNEY_LIMIT):
-        assert sync.pull(ns(apply=True), home_b) == 2, \
+        assert pull_cmd.run(ns(apply=True), home_b) == 2, \
             f"a state.json that is {name} refused a pull"
     pull_out = capsys.readouterr().out
     assert "History: " in pull_out, \
@@ -2070,7 +2071,7 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
     home_b = joined.home_b
     state_file = home_b / ".carryon" / "state.json"
     # 2: U3 lands divergent - ADR-0012's exit code.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     capsys.readouterr()
     assert state.load(home_b, joined.dest_spec).revision > 0, \
         "an honest pull recorded no high-water mark at all"
@@ -2081,7 +2082,7 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
     # the Archive is untouched and the refusal has to come from here.
     state_file.write_text(json.dumps(
         {"destinations": {joined.dest_spec: {"index_revision": 99}}}))
-    assert sync.pull(ns(apply=True), home_b) == 2, \
+    assert pull_cmd.run(ns(apply=True), home_b) == 2, \
         "a readable mark ahead of the Archive did not refuse the Setup"
     out = capsys.readouterr().out
     assert "rolled back" in out
@@ -2095,7 +2096,7 @@ def test_the_state_file_is_still_the_check_it_is_there_to_be(joined, capsys):
     with time_limit(JOURNEY_LIMIT):
         # Still 2, and still not the mark's doing: U3 is still divergent
         # (ADR-0012); what this arm pins is the two report lines below.
-        assert sync.pull(ns(apply=True), home_b) == 2
+        assert pull_cmd.run(ns(apply=True), home_b) == 2
     unmarked = capsys.readouterr().out
     assert "rolled back" not in unmarked
     assert "Setup: restored from machine 'mac-a'" in unmarked
@@ -2251,9 +2252,9 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
     spec = str(origin)
 
     with time_limit(JOURNEY_LIMIT):
-        assert sync.init(ns(dest=spec, machine="mac-a"), home_a) == 0
+        assert init_cmd.run(ns(dest=spec, machine="mac-a"), home_a) == 0
         recovery = re.search(RECOVERY_KEY, capsys.readouterr().out).group(0)
-        assert sync.push(ns(apply=True), home_a) == 0
+        assert push_cmd.run(ns(apply=True), home_a) == 0
         push_out = capsys.readouterr().out
     assert "git repository" in push_out, \
         "the push did not go over the git Destination"
@@ -2294,14 +2295,14 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
 
     # -- pair, join, pull ----------------------------------------------------
     with time_limit(JOURNEY_LIMIT):
-        assert sync.pair(ns(), home_a) == 0
+        assert pair_cmd.run(ns(), home_a) == 0
         code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
-        assert sync.init(ns(dest=spec, join=code, machine="box-b"),
+        assert init_cmd.run(ns(dest=spec, join=code, machine="box-b"),
                          home_b) == 0
         capsys.readouterr()
         # 2: U3 lands divergent over git exactly as it does over a
         # directory - ADR-0012's exit code.
-        assert sync.pull(ns(apply=True), home_b) == 2
+        assert pull_cmd.run(ns(apply=True), home_b) == 2
     pull_out = capsys.readouterr().out
     assert "Pulling from git repository" in pull_out
 
@@ -2325,9 +2326,9 @@ def test_the_whole_journey_works_against_a_git_destination(tmp_path, capsys):
 
     # -- back up from B, and down again to A ---------------------------------
     with time_limit(JOURNEY_LIMIT):
-        assert sync.push(ns(apply=True), home_b) == 0
+        assert push_cmd.run(ns(apply=True), home_b) == 0
         back = capsys.readouterr().out
-        assert sync.pull(ns(apply=True, verbose=True), home_a) == 0
+        assert pull_cmd.run(ns(apply=True, verbose=True), home_a) == 0
         home_again = capsys.readouterr().out
     assert "History: 1 Session pushed (2 unchanged, 1 skipped)" in back
     assert "new      " + UB in home_again, \

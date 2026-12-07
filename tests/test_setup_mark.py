@@ -19,7 +19,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, keyring, setup, sync  # noqa: E402
+from carryon import archive, config, keyring, setup  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.test_sync import build_home_a, link_home, ns  # noqa: E402
 
@@ -47,7 +48,7 @@ def index_stamp(home, spec, machine) -> str:
 
 
 def here(home) -> str:
-    effective = sync._effective_adapters(config.load(home), home)
+    effective = common.effective_adapters(config.load(home), home)
     return setup.digest_here(home, effective)
 
 
@@ -55,13 +56,13 @@ def here(home) -> str:
 def home_a(tmp_path):
     home = build_home_a(tmp_path)
     spec = str(tmp_path / "archive")
-    sync.init(ns(dest=spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=spec, machine="machine-a"), home)
     return home, spec
 
 
 def test_a_full_push_records_the_stamp_it_sealed_and_a_digest(home_a):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     recorded = mark(home, spec)
     assert recorded["stamp"] == index_stamp(home, spec, "machine-a")
     assert isinstance(recorded["digest"], str) and len(recorded["digest"]) == 64
@@ -72,15 +73,15 @@ def test_a_full_push_records_the_stamp_it_sealed_and_a_digest(home_a):
 
 def test_a_dry_run_push_leaves_no_mark(home_a):
     home, spec = home_a
-    assert sync.push(ns(apply=False), home) == 0
+    assert push_cmd.run(ns(apply=False), home) == 0
     assert mark(home, spec) is None
 
 
 def test_a_history_only_push_leaves_the_mark_alone(home_a):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     before = mark(home, spec)
-    assert sync.push(ns(apply=True, category="history"), home) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home) == 0
     assert mark(home, spec) == before
 
 
@@ -88,36 +89,36 @@ def test_a_partial_setup_push_clears_the_mark(home_a):
     """A subset push seals a new stamp over part of the Setup, so the digest
     no longer describes what the Archive holds for this machine."""
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
-    assert sync.push(ns(apply=True, category="config"), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), home) == 0
     assert mark(home, spec) is None
 
 
 def test_the_digest_is_the_same_for_an_unchanged_home(home_a):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     first = mark(home, spec)["digest"]
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     assert mark(home, spec)["digest"] == first
 
 
 def test_the_digest_moves_when_a_setup_file_changes(home_a):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     first = mark(home, spec)["digest"]
     (home / ".claude" / "CLAUDE.md").write_text("Different instructions.\n")
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     assert mark(home, spec)["digest"] != first
 
 
 def test_a_full_pull_records_the_source_stamp_and_the_setup_now_here(
         home_a, tmp_path):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
     link_home(home_b, spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     recorded = mark(home_b, spec)
     assert recorded["stamp"] == index_stamp(home, spec, "machine-a")
     # The mark describes this machine's Setup as the pull left it, which is
@@ -128,39 +129,57 @@ def test_a_full_pull_records_the_source_stamp_and_the_setup_now_here(
 def test_a_dry_run_pull_and_a_history_only_pull_leave_no_mark(
         home_a, tmp_path):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
     link_home(home_b, spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=False), home_b) == 0
-    assert sync.pull(ns(apply=True, category="history"), home_b) == 0
+    assert pull_cmd.run(ns(apply=False), home_b) == 0
+    assert pull_cmd.run(ns(apply=True, category="history"), home_b) == 0
     assert mark(home_b, spec) is None
 
 
 def test_a_partial_setup_pull_clears_the_mark(home_a, tmp_path):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
     link_home(home_b, spec, "machine-b", master_from=home)
-    assert sync.pull(ns(apply=True), home_b) == 0
-    assert sync.pull(ns(apply=True, category="config"), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True, category="config"), home_b) == 0
     assert mark(home_b, spec) is None
 
 
 def test_a_mark_that_cannot_be_written_is_a_warning_not_a_raise(
         home_a, capsys):
     home, spec = home_a
-    assert sync.push(ns(apply=True), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     state_path = home / ".carryon" / "state.json"
     state_path.chmod(0o400)
     (home / ".carryon").chmod(0o500)
     try:
         (home / ".claude" / "CLAUDE.md").write_text("Changed.\n")
-        assert sync.push(ns(apply=True), home) == 0
+        assert push_cmd.run(ns(apply=True), home) == 0
     finally:
         (home / ".carryon").chmod(0o700)
         state_path.chmod(0o600)
     out = capsys.readouterr().out
     assert "could not record what this machine has seen" in out
     assert "whether this Setup is current" in out
+
+
+def test_a_push_whose_index_seal_fails_leaves_the_mark_as_it_was(home_a, monkeypatch):
+    """The mark names a stamp the Index vouches for, so it moves only once that Index is
+    sealed. The State is saved however the command ends, so a mark set before a seal that
+    then fails would name a Setup no Index records - and status would call it in step."""
+    home, spec = home_a
+    assert push_cmd.run(ns(apply=True), home) == 0
+    before = mark(home, spec)
+    (home / ".claude" / "CLAUDE.md").write_text("Changed instructions.\n")
+
+    def refuse(*_args, **_kw):
+        raise SystemExit("the Destination refused the Index")
+    monkeypatch.setattr(archive, "save_index", refuse)
+
+    with pytest.raises(SystemExit, match="refused the Index"):
+        push_cmd.run(ns(apply=True), home)
+    assert mark(home, spec) == before

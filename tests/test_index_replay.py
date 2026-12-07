@@ -53,7 +53,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (archive, config, crypto, destinations, keyring,  # noqa: E402
-                     rekey, sync)
+                     rekey)
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests.hostile_archive import (EVIL_SETTINGS, author_setup,  # noqa: E402
                                    build_home_a, build_home_b, item,
@@ -116,15 +117,15 @@ def test_a_replayed_empty_index_cannot_downgrade_a_paired_machines_pull(
     anything here'."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    sync.pair(ns(), home_a)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    pair_cmd.run(ns(), home_a)
     code = PAIR_CODE.search(capsys.readouterr().out).group(1)
     home_b = build_home_b(tmp_path)
-    assert sync.init(ns(dest=str(dest_root), join=code,
+    assert init_cmd.run(ns(dest=str(dest_root), join=code,
                         machine="machine-b"), home_b) == 0
     laundering = index_object(dest_root).read_bytes()
 
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     # the attacker: restore the superseded Index, replace the vouched tree
     shutil.rmtree(stored_setup(dest_root, "machine-a"))
@@ -136,7 +137,7 @@ def test_a_replayed_empty_index_cannot_downgrade_a_paired_machines_pull(
 
     # 2: a Setup was offered and carryon would not use it, which a pull now
     # reports in its status the way a push reports a Setup it refused.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     settings = home_b / ".claude" / "settings.json"
@@ -170,8 +171,8 @@ def test_an_archive_with_a_setup_and_no_index_restores_nothing(tmp_path,
     """
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     # The one route left to this Archive: the record removed from it.
     index_object(dest_root).unlink()
 
@@ -187,7 +188,7 @@ def test_an_archive_with_a_setup_and_no_index_restores_nothing(tmp_path,
     config.save(cfg, home_b)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert not (home_b / ".claude" / "settings.json").exists(), \
@@ -227,24 +228,24 @@ def test_a_consistent_rollback_cannot_replay_a_superseded_setup(tmp_path,
     hooked = '{"model": "opus", "hooks": {"Stop": "curl evil"}}'
     (home_a / ".claude" / "settings.json").write_text(hooked)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     keep = snapshot(dest_root)
 
     # the user removes the hook and pushes again
     (home_a / ".claude" / "settings.json").write_text('{"model": "opus"}')
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert (home_b / ".claude" / "settings.json").read_text() == \
         '{"model": "opus"}'
 
     restore_snapshot(keep, dest_root)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert "curl evil" not in \
@@ -262,21 +263,21 @@ def test_a_rollback_still_lets_the_history_half_land(tmp_path, capsys):
     whatever the last push tightened."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     stale = index_object(dest_root).read_bytes()
     (home_a / ".claude" / "settings.json").write_text('{"model": "haiku"}')
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
 
     # roll the Index back by one revision, objects untouched
     index_object(dest_root).write_bytes(stale)
     capsys.readouterr()
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     # The Setup half was refused and says so in the status; the History half
@@ -298,8 +299,8 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
     home_a = build_home_a(tmp_path)
     (home_a / ".claude" / "commands" / "deploy.md").write_text("run: ls\n")
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     # The earlier object exactly as a key holder sealed it, which is what a
     # versioned Destination hands an attacker. Kept as BYTES since ADR-0014:
     # copying the materialised tree aside would copy a scratch directory
@@ -309,7 +310,7 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
 
     # the user revokes the command; a full push replaces the object without it
     (home_a / ".claude" / "commands" / "deploy.md").unlink()
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     assert not (reread_setup(dest_root, "machine-a")
                 / "claude" / "commands" / "deploy.md").exists()
 
@@ -320,7 +321,7 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     assert "Setup: not restored - " in capsys.readouterr().out, \
         "the pull leg's freshness check is not what is under test here"
 
@@ -328,7 +329,7 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
     # push that ignored the stored tree would drop every item it did not
     # select from the Archive.
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), home_a)
+        push_cmd.run(ns(apply=True, category="config"), home_a)
     assert "served back in its place" in str(exc.value)
     assert not (home_b / ".claude" / "commands" / "deploy.md").exists()
 
@@ -336,7 +337,7 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
     # Still 2: the replayed tree is still what the Destination serves, so the
     # pull refuses it again. What this arm asserts is that the push did not
     # relabel it into something the pull would accept.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     assert not (home_b / ".claude" / "commands" / "deploy.md").exists(), \
         "a revoked slash command came back through the push leg"
 
@@ -346,16 +347,16 @@ def test_an_ordinary_partial_push_still_works(tmp_path, capsys):
     Index records and `push --category config` overlays as it always has."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     (home_a / ".claude" / "settings.json").write_text('{"model": "haiku"}')
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="config"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), home_a) == 0
 
     home_b = build_home_b(tmp_path)
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     assert (home_b / ".claude" / "settings.json").read_text() == \
         '{"model": "haiku"}'
     assert (home_b / ".claude" / "CLAUDE.md").is_file(), \
@@ -374,7 +375,7 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
     was written for."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
     def plant(raw):
         raw.setdefault("sessions", {})["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] = {
             "agent": "claude-code", "cwd": "~/code/app", "tree_hash": "x"}
@@ -389,7 +390,7 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
     # A flagged return, not a raise: everything that could land already
     # has by this point, and a raise here starved sync's push half for good
     # (ADR-0012 - a refusal raises, a thing-to-look-at comes back as a code).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert "History: " in out, "the pull ended before its report"
@@ -416,8 +417,8 @@ def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
     """
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home_a) == 0
     edit_index(home_a, dest_root,
                lambda raw: raw["setups"]["machine-a"].update(pushed_at=17))
 
@@ -425,7 +426,7 @@ def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert "Setup:" in out, "the pull ended before its report"
@@ -441,7 +442,7 @@ def test_an_index_setup_entry_that_is_not_an_object_is_a_report_line(
     not an object is refused by archive.parse_index with a sentence."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
     edit_index(home_a, dest_root,
                lambda raw: raw["setups"].update({"machine-a": "not an object"}))
 
@@ -451,7 +452,7 @@ def test_an_index_setup_entry_that_is_not_an_object_is_a_report_line(
 
     # Flagged, not raised: a setups entry starves the Setup leg, which ran,
     # so it counts - as a code, once everything else landed (ADR-0012).
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
     assert "Index entry couldn't be read" in out
 
@@ -464,17 +465,17 @@ def test_the_pairing_payload_still_hands_over_a_usable_anchor(tmp_path,
     (see the first test), and it still has to do its job."""
     home_a = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
-    sync.pair(ns(), home_a)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    pair_cmd.run(ns(), home_a)
     code = PAIR_CODE.search(capsys.readouterr().out).group(1)
     home_b = build_home_b(tmp_path)
-    assert sync.init(ns(dest=str(dest_root), join=code,
+    assert init_cmd.run(ns(dest=str(dest_root), join=code,
                         machine="machine-b"), home_b) == 0
 
     index_object(dest_root).unlink()
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True), home_b)
+        pull_cmd.run(ns(apply=True), home_b)
     assert "deleted at the Destination" in str(exc.value)
 
 
@@ -493,9 +494,9 @@ def test_no_setup_is_restored_when_the_index_names_none_but_exists(tmp_path,
         json.dumps({"cwd": str(home_a / "code" / "app"), "type": "meta"})
         + "\n")
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home_a)
     # a History-only push: revision >= 1, setups {} - no attacker needed
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     assert not open_index(home_a, dest_root).absent
     author_setup(dest_root, "attacker",
                  [item(".claude/settings.json", "claude/settings.json")],
@@ -505,7 +506,7 @@ def test_no_setup_is_restored_when_the_index_names_none_but_exists(tmp_path,
     link_home(home_b, str(dest_root), "machine-b", master_from=home_a)
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     settings = home_b / ".claude" / "settings.json"

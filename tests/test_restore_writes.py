@@ -53,7 +53,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import history, tars  # noqa: E402
 from carryon import (archive, config, fs, keyring,  # noqa: E402
-                     rekey, sync)
+                     rekey)
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from tests.timeouts import time_limit  # noqa: E402
 
@@ -129,8 +130,8 @@ def link_home(home, dest_spec, machine, master_from) -> None:
 def pushed_archive(tmp_path, subtree=True):
     home_a = pushing_home(tmp_path, subtree)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     return home_a, dest_spec
 
 
@@ -155,7 +156,7 @@ def test_pull_does_not_write_through_a_hard_link(tmp_path, capsys):
     member.parent.mkdir(parents=True)
     os.link(managed, member)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert managed.read_text() == MANAGED, \
@@ -185,7 +186,7 @@ def test_a_named_pipe_where_a_member_lands_does_not_stop_the_pull(tmp_path,
 
     with time_limit(20, "the pull never returned - it is waiting for the "
                         "other end of a named pipe"):
-        assert sync.pull(ns(apply=True), home_b) == 0
+        assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert stat.S_ISFIFO(member.lstat().st_mode), \
@@ -204,8 +205,8 @@ def test_the_setup_leg_defers_to_a_hard_link_too(tmp_path, capsys):
     (home_a / ".claude").mkdir(parents=True)
     (home_a / ".claude" / "settings.json").write_text('{"model": "opus"}')
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True,
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True,
                         category="config,capability,knowledge"), home_a) == 0
 
     home_b = pulling_home(tmp_path)
@@ -215,7 +216,7 @@ def test_the_setup_leg_defers_to_a_hard_link_too(tmp_path, capsys):
     (home_b / ".claude").mkdir(exist_ok=True)
     os.link(managed, home_b / ".claude" / "settings.json")
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert managed.read_text() == MANAGED, \
@@ -245,11 +246,11 @@ def test_a_replace_never_deletes_a_local_session_it_did_not_replace(
     mapped.symlink_to(claimed)
 
     # Absolute on both sides: a bare 'snake_case_proj' is a substring match
-    # over every value in every Transcript, which sync._parse_maps refuses now
+    # over every value in every Transcript, which common.parse_maps refuses now
     # (rekey.map_refusal). '~' is expanded against the local home before the
     # maps run, so naming this machine's directories sends the restore to the
     # same project directory the fragment did.
-    assert sync.pull(ns(apply=True,
+    assert pull_cmd.run(ns(apply=True,
                         map=[f"{home_b / PROJ_REL}="
                              f"{home_b / 'code' / 'other_proj'}"]),
                      home_b) == 0
@@ -270,7 +271,7 @@ def test_a_replace_in_the_same_directory_still_replaces(tmp_path):
     (local / (UUID_A + ".jsonl")).write_text(
         main_lines(str(home_b / PROJ_REL), 1))
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
 
     assert (local / (UUID_A + ".jsonl")).read_text() == \
         main_lines(str(home_b / PROJ_REL), 3)
@@ -290,7 +291,7 @@ def test_a_directory_where_a_member_lands_is_reported_not_raised(tmp_path,
     root = project_root(home_b)
     (root / (UUID_A + ".jsonl")).mkdir(parents=True)
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     assert code == 0
@@ -310,7 +311,7 @@ def test_a_directory_where_a_residue_member_lands_is_reported_not_raised(
     root = project_root(home_b)
     (root / "memory" / "MEMORY.md").mkdir(parents=True)
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     assert code == 0
@@ -334,7 +335,7 @@ def test_a_planted_link_into_state_defers_rather_than_aborting_the_pull(
     (root / "memory" / "MEMORY.md").symlink_to(
         home_b / ".carryon" / "anything")
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     assert code == 0
@@ -374,7 +375,7 @@ def test_a_symlink_loop_reads_the_same_on_both_runners(tmp_path, capsys):
     loop = root / "memory" / "MEMORY.md"
     loop.symlink_to(loop)
 
-    code = sync.pull(ns(apply=True), home_b)
+    code = pull_cmd.run(ns(apply=True), home_b)
     out = capsys.readouterr().out
 
     assert code == 0
@@ -394,20 +395,20 @@ def test_a_link_into_state_is_never_packed_into_a_session(tmp_path, capsys):
     that pulled."""
     home_a = pushing_home(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
     # The real fallback key this init wrote: what makes the leak invisible is
     # that the file holds bare hex, so nothing here is a stand-in.
     key = home_a / ".carryon" / "master.key"
     secret = key.read_text().strip()
     (project_root(home_a) / UUID_A / "notes.jsonl").symlink_to(key)
 
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     out = capsys.readouterr().out
     assert "notes.jsonl" in out, "the withheld member is not named"
 
     home_b = pulling_home(tmp_path)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
 
     planted = [p for p in (home_b / ".claude").rglob("*")
                if p.is_file() and secret in

@@ -42,7 +42,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import tars  # noqa: E402
 from carryon import (archive, cli, config, crypto, discovery,  # noqa: E402
-                     keyring, layout, rekey, sync)
+                     keyring, layout, rekey)
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.adapters import ADAPTERS  # noqa: E402
 from carryon.destinations.rclone_remote import RcloneDestination  # noqa: E402
@@ -312,9 +313,9 @@ def rclone_journey(tmp_path, monkeypatch, capsys):
     import re
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home_a = build_claude_home(tmp_path, "home_a")
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home_a) == 0
     recovery = re.search(RECOVERY_KEY, capsys.readouterr().out).group(0)
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_out = capsys.readouterr().out
     return argparse.Namespace(fake=fake, home_a=home_a, recovery=recovery,
                               push_out=push_out, tmp_path=tmp_path)
@@ -331,7 +332,7 @@ def test_a_whole_journey_runs_against_an_rclone_remote(rclone_journey, capsys):
     assert any(o.endswith("carryon/setups/mac-a.tar.enc")
                for o in objects), objects
 
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
 
     home_b = build_claude_home(rclone_journey.tmp_path, "home_b")
@@ -341,10 +342,10 @@ def test_a_whole_journey_runs_against_an_rclone_remote(rclone_journey, capsys):
     own.mkdir(parents=True)
     (own / (UB + ".jsonl")).write_text(jline({"cwd": own_cwd, "type": "meta"}))
 
-    assert sync.init(ns(dest=SPEC, join=code, machine="box-b"), home_b) == 0
+    assert init_cmd.run(ns(dest=SPEC, join=code, machine="box-b"), home_b) == 0
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     landed = home_b / ".claude" / "projects" / \
@@ -377,12 +378,12 @@ def test_a_copyto_that_writes_nothing_is_not_a_push(tmp_path, monkeypatch,
     0 over an Archive that holds not one object."""
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home) == 0
     capsys.readouterr()
 
     fake.copyto_writes_nothing()
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
 
     assert fake.objects() == [], "the fake did write something after all"
     assert "rclone" in str(exc.value)
@@ -432,8 +433,8 @@ def test_a_second_push_confirms_the_bytes_it_uploaded(tmp_path, monkeypatch,
     """
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home) == 0
-    assert sync.push(ns(apply=True), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     capsys.readouterr()
     assert stored_setup_text(fake, home, "mac-a", "claude/CLAUDE.md") == \
         "Answer briefly.\n"
@@ -442,7 +443,7 @@ def test_a_second_push_confirms_the_bytes_it_uploaded(tmp_path, monkeypatch,
     fake.copyto_writes_nothing()      # dry_run appears in rclone.conf
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
     out = capsys.readouterr().out
 
     assert "rclone" in str(exc.value)
@@ -457,7 +458,7 @@ def test_a_second_push_confirms_the_bytes_it_uploaded(tmp_path, monkeypatch,
     # ever, naming a hand-edit of ~/.carryon/state.json as the only cure.
     # carryon manufactured the rollback and then wedged itself on it.
     fake.copyto_writes_nothing(False)
-    assert sync.push(ns(apply=True), home) == 0, capsys.readouterr().out
+    assert push_cmd.run(ns(apply=True), home) == 0, capsys.readouterr().out
     assert stored_setup_text(fake, home, "mac-a", "claude/CLAUDE.md") == \
         "Answer at length.\n"
 
@@ -479,12 +480,12 @@ def test_a_push_that_stored_some_objects_does_not_claim_it_stored_none(
     """
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home) == 0
     capsys.readouterr()
 
     fake.copyto_writes_nothing(suffix="index.enc")   # an --exclude rule
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
     capsys.readouterr()
 
     stored = fake.objects()
@@ -507,8 +508,8 @@ def test_a_listing_the_remote_refuses_is_not_an_empty_archive(tmp_path,
     Index at revision 1, sealed over a populated Archive, at exit 0."""
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home) == 0
-    assert sync.push(ns(apply=True), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     capsys.readouterr()
     stored = fake.objects()
     assert stored, "the first push stored nothing"
@@ -517,7 +518,7 @@ def test_a_listing_the_remote_refuses_is_not_an_empty_archive(tmp_path,
     fake.fail("lsf", code=1)     # not 3: the target is there, rclone is not
     fake.fail("cat", code=5)     # 5 is rclone's own "temporary error"
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True), home)
+        push_cmd.run(ns(apply=True), home)
 
     assert "rclone" in str(exc.value)
     assert fake.objects() == stored, \
@@ -533,8 +534,8 @@ def test_an_object_the_remote_will_not_serve_is_named_not_absent(tmp_path,
     rules out: a Setup that arrives short reads as a successful pull."""
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
-    assert sync.init(ns(dest=SPEC, machine="mac-a"), home) == 0
-    assert sync.push(ns(apply=True), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="mac-a"), home) == 0
+    assert push_cmd.run(ns(apply=True), home) == 0
     capsys.readouterr()
 
     dest = RcloneDestination("fakeremote:archive")
@@ -563,7 +564,7 @@ def test_a_hostile_listing_cannot_stop_a_pull(rclone_journey, capsys):
                                                               "surrogateescape")
                  + b"carryon/raw\xff\xfe.enc\n")
 
-    code = sync.pull(ns(apply=True), home_a)
+    code = pull_cmd.run(ns(apply=True), home_a)
     out = capsys.readouterr().out
 
     assert code in (0, 1), out
@@ -715,18 +716,18 @@ def test_a_codex_rollout_makes_the_whole_round_trip(tmp_path, capsys):
         (home_b / ".codex" / "sessions" / rel).unlink()
     dest_spec = str(tmp_path / "archive")
 
-    assert sync.init(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_out = capsys.readouterr().out
     assert "History: 2 Sessions pushed" in push_out, push_out
 
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
-    assert sync.init(ns(dest=dest_spec, join=code, machine="box-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="box-b"),
                      home_b) == 0
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     for rel in (CODEX_REL, CODEX_REL2):
@@ -790,15 +791,15 @@ def test_the_cursor_setup_travels_without_its_auth_info(tmp_path, capsys):
     (home_b / ".cursor" / "rules" / "style.md").write_text("B's own\n")
     dest_spec = str(tmp_path / "archive")
 
-    assert sync.init(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
     capsys.readouterr()
-    assert sync.push(ns(apply=True), home_a) == 0
-    assert sync.pair(ns(), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
-    assert sync.init(ns(dest=dest_spec, join=code, machine="box-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="box-b"),
                      home_b) == 0
     capsys.readouterr()
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     stored = json.loads((home_b / ".cursor" / "cli-config.json").read_text())
@@ -842,19 +843,19 @@ def test_a_cwdless_rollout_is_named_on_every_leg_and_never_raises(tmp_path,
         (home_b / ".codex" / "sessions" / rel).unlink()
     dest_spec = str(tmp_path / "archive")
 
-    assert sync.init(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     push_out = capsys.readouterr().out
     assert ("1 History path has no recorded working directory, so it "
             "can't be restored on another machine (--verbose lists it)"
             in push_out), push_out
-    assert sync.pair(ns(), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
-    assert sync.init(ns(dest=dest_spec, join=code, machine="box-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="box-b"),
                      home_b) == 0
     capsys.readouterr()
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert "without a cwd" in out, out
@@ -1055,13 +1056,13 @@ def _paired(tmp_path, home_a, capsys):
     """Push home_a to a directory Destination and join an empty home_b."""
     import re
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
-    assert sync.push(ns(apply=True), home_a) == 0
-    assert sync.pair(ns(), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="mac-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(PAIR_CODE, capsys.readouterr().out).group(1)
     home_b = tmp_path / "home_b"
     (home_b / ".claude").mkdir(parents=True)
-    assert sync.init(ns(dest=dest_spec, join=code, machine="box-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="box-b"),
                      home_b) == 0
     capsys.readouterr()
     return home_b
@@ -1078,7 +1079,7 @@ def test_a_map_writes_nowhere_but_under_the_local_home(tmp_path, capsys):
     home_b = _paired(tmp_path, home_a, capsys)
     before = sorted(p for p in pathlib.Path("/etc").glob("carryon*"))
 
-    assert sync.pull(ns(apply=True, map=["/code=/etc",
+    assert pull_cmd.run(ns(apply=True, map=["/code=/etc",
                                          "/nowhere=" + str(home_b / ".carryon")]),
                      home_b) == 0
     out = capsys.readouterr().out
@@ -1099,7 +1100,7 @@ def test_a_map_that_collides_two_sessions_keeps_both(tmp_path, capsys):
     home_a = two_project_home(tmp_path)
     home_b = _paired(tmp_path, home_a, capsys)
 
-    assert sync.pull(ns(apply=True,
+    assert pull_cmd.run(ns(apply=True,
                         map=["/work/one=/shared", "/work/two=/shared"]),
                      home_b) == 0
     out = capsys.readouterr().out
@@ -1180,7 +1181,7 @@ def test_the_root_is_not_a_path_a_map_may_name(tmp_path, capsys):
     home_b = _paired(tmp_path, home_a, capsys)
 
     with pytest.raises(SystemExit) as exc:
-        sync.pull(ns(apply=True, map=["/=/tmp/relocated"]), home_b)
+        pull_cmd.run(ns(apply=True, map=["/=/tmp/relocated"]), home_b)
 
     assert "--map" in str(exc.value), exc.value
     landed = [p for p in (home_b / ".claude").rglob("*") if p.is_file()]
@@ -1416,7 +1417,7 @@ def test_a_probe_refuses_to_write_into_a_bucket_that_is_not_there(
     home = build_claude_home(tmp_path)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=SPEC, machine="box-a"), home)
+        init_cmd.run(ns(dest=SPEC, machine="box-a"), home)
 
     message = str(exc.value)
     assert "archive" in message, "the refusal does not name the container"
@@ -1437,7 +1438,7 @@ def test_a_detected_remote_with_no_path_is_refused_by_name(tmp_path,
     home = build_claude_home(tmp_path)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest="rclone:fakeremote:", machine="box-a"), home)
+        init_cmd.run(ns(dest="rclone:fakeremote:", machine="box-a"), home)
 
     assert "'carryon'" in str(exc.value), \
         "the refusal does not name the bucket that would have been created"
@@ -1451,7 +1452,7 @@ def test_an_existing_bucket_is_probed_and_the_init_completes(tmp_path,
     fake = install_fake_rclone(tmp_path, monkeypatch)
     home = build_claude_home(tmp_path)
 
-    assert sync.init(ns(dest=SPEC, machine="box-a"), home) == 0
+    assert init_cmd.run(ns(dest=SPEC, machine="box-a"), home) == 0
 
     assert keyring.fetch_master(home=home) is not None
     assert fake.objects() == [], "the probe was left in the Archive"
@@ -1466,7 +1467,7 @@ def test_a_remote_that_will_not_say_is_not_written_to(tmp_path, monkeypatch):
     fake.fail("lsf", code=1)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=SPEC, machine="box-a"), home)
+        init_cmd.run(ns(dest=SPEC, machine="box-a"), home)
 
     assert "refused" in str(exc.value) or "would not" in str(exc.value)
     assert keyring.fetch_master(home=home) is None

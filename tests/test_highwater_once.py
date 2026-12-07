@@ -30,7 +30,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import state  # noqa: E402
-from carryon import cli, sync  # noqa: E402
+from carryon import cli  # noqa: E402
+from carryon.commands import init as init_cmd  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     build_home_a, file_keyring, ns)
 
@@ -49,7 +50,7 @@ def configured(tmp_path, monkeypatch):
     """A machine that has been through `carryon init`, with a state.json that
     will not read standing where its high-water mark belongs."""
     home = build_home_a(tmp_path)
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: home))
     state.path(home).write_bytes(NOT_UTF8)
     return home

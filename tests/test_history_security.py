@@ -37,7 +37,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import (config, fs, history, keyring,  # noqa: E402
-                     rekey, sync)
+                     rekey)
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 
 UUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -387,8 +388,8 @@ def pushed_archive(tmp_path):
     """(home_a, dest_spec) with the History half pushed."""
     home_a = pushing_home(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     return home_a, dest_spec
 
 
@@ -406,7 +407,7 @@ def test_pull_defers_to_a_link_in_the_project_tree_and_says_so(tmp_path,
     root.mkdir(parents=True)
     (root / (UUID_F + ".jsonl")).symlink_to(stolen)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert not stolen.exists(), \
@@ -435,7 +436,7 @@ def test_pull_does_not_delete_through_a_link_it_defers_to(tmp_path, capsys):
     prefix = main_lines(str(home_b / PROJ_REL), 1)
     (external_tree / (UUID_A + ".jsonl")).write_text(prefix)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert (external_tree / (UUID_A + ".jsonl")).read_text() == prefix, \
@@ -455,7 +456,7 @@ def test_pull_reports_a_deferred_history_in_its_summary(tmp_path, capsys):
     root.parent.mkdir(parents=True, exist_ok=True)
     root.symlink_to(claimed)
 
-    assert sync.pull(ns(apply=True), home_b) == 0
+    assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
     assert list(claimed.iterdir()) == [], \
@@ -511,14 +512,14 @@ def test_an_agent_directory_that_will_not_answer_is_not_a_traceback(
     """
     home = build_home(tmp_path)
     (home / ".claude" / "settings.json").write_text('{"model": "opus"}')
-    sync.init(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
+    init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="machine-a"), home)
     capsys.readouterr()
 
     (home / ".claude").chmod(0o000)
     try:
         if os.access(home / ".claude" / "projects", os.R_OK):
             return  # running as root: the mode decides nothing
-        code = (sync.push if command == "push" else sync.pull)(
+        code = (push_cmd.run if command == "push" else pull_cmd.run)(
             ns(apply=True), home)
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 1

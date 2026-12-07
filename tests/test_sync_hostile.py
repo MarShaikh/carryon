@@ -33,7 +33,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, destinations, sync  # noqa: E402
+from carryon import archive, destinations  # noqa: E402
+from carryon.commands import init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon import stored_setup as ss  # noqa: E402
 from carryon.entries import SetupEntry  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
@@ -63,7 +64,7 @@ def pull_report(home, capsys, code: int = 0) -> str:
     """
     # --verbose, so every per-item line - the ones a stored name could try
     # to author - is in the report these tests read.
-    assert sync.pull(ns(apply=True, verbose=True), home) == code
+    assert pull_cmd.run(ns(apply=True, verbose=True), home) == code
     return capsys.readouterr().out
 
 
@@ -270,8 +271,8 @@ def test_a_machine_name_too_long_to_be_a_directory_is_skipped_not_fatal(
 def partial_push_home(tmp_path) -> tuple:
     home = build_home_a(tmp_path)
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-a"), home)
-    assert sync.push(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-a"), home)
+    assert push_cmd.run(ns(apply=True, category=SETUP_CATEGORIES), home) == 0
     return home, dest_root
 
 
@@ -297,7 +298,7 @@ def test_a_hostile_stored_manifest_does_not_traceback_out_of_a_push(
     capsys.readouterr()
 
     try:
-        code = sync.push(ns(apply=True, category="config"), home)
+        code = push_cmd.run(ns(apply=True, category="config"), home)
     except SystemExit as exc:
         # a sentence naming the file is a fine outcome; a traceback is not
         assert "MANIFEST" in str(exc), \
@@ -331,8 +332,8 @@ def test_a_partial_push_really_withholds_what_it_says_it_withheld(tmp_path,
     (skill / "notes.bin").write_bytes(
         b"\xff\xfe" + f"cache lives at {home}/.cache\n".encode())
     dest_root = tmp_path / "archive"
-    sync.init(ns(dest=str(dest_root), machine="machine-w"), home)
-    assert sync.push(ns(apply=True, category="capability"), home) == 0
+    init_cmd.run(ns(dest=str(dest_root), machine="machine-w"), home)
+    assert push_cmd.run(ns(apply=True, category="capability"), home) == 0
 
     # what an earlier version of carryon left in the Archive
     leftover = ("claude", "skills", "shipping", "notes.bin")
@@ -343,7 +344,7 @@ def test_a_partial_push_really_withholds_what_it_says_it_withheld(tmp_path,
     reseal_setup(dest_root, "machine-w", home)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="capability"), home) == 0
+    assert push_cmd.run(ns(apply=True, category="capability"), home) == 0
     out = capsys.readouterr().out
 
     assert "notes.bin" in out, "the withheld file is not named"

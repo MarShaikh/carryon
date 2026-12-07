@@ -46,7 +46,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, destinations, keyring, sync  # noqa: E402
+from carryon import archive, destinations, keyring  # noqa: E402
+from carryon.commands import pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon import stored_setup as ss  # noqa: E402
 from tests.hostile_archive import (  # noqa: E402,F401
     EVIL_SETTINGS, GOOD_SETTINGS, SETUP_CATEGORIES, author_setup,
@@ -120,7 +121,7 @@ def test_a_partial_push_onto_the_current_setup_still_works(paired, capsys):
         '{"model": "haiku"}')
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="config"), paired.home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), paired.home_a) == 0
 
     doc = stored_manifest(paired.dest_root, "machine-a")
     srcs = [i["src"] for i in doc["agents"]["claude-code"]["items"]]
@@ -128,7 +129,7 @@ def test_a_partial_push_onto_the_current_setup_still_works(paired, capsys):
     assert ".claude/CLAUDE.md" in srcs, \
         "a knowledge item this push did not select was dropped from the " \
         "Archive"
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
     assert "not restored" not in out, out
     assert (paired.home_b / ".claude" / "settings.json").read_text() == \
@@ -144,7 +145,7 @@ def test_an_item_cannot_name_the_stored_setups_own_manifest_as_its_source(
                  [item(".claude/settings.json", "MANIFEST.json")])
     reseal_setup(paired.dest_root, "machine-a", paired.home_a)
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 0
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 0
     out = capsys.readouterr().out
 
     assert not (paired.home_b / ".claude" / "settings.json").exists(), \
@@ -184,7 +185,7 @@ def test_a_stored_agent_missing_a_list_merges_as_an_empty_one(
     write_stored_manifest(paired.dest_root, "machine-a", doc, paired.home_a)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="config"), paired.home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), paired.home_a) == 0
 
     merged = stored_manifest(paired.dest_root, "machine-a")
     assert "claude-code" in merged["agents"], \
@@ -210,7 +211,7 @@ def test_a_stored_manifest_shape_carryon_never_writes_refuses_a_partial_push(
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        sync.push(ns(apply=True, category="config"), paired.home_a)
+        push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "MANIFEST.json is not one carryon wrote" in str(exc.value)
     assert "Push the whole Setup" in str(exc.value)
@@ -232,7 +233,7 @@ def test_a_partial_push_drops_a_top_level_key_carryon_never_writes(
     write_stored_manifest(paired.dest_root, "machine-a", doc, paired.home_a)
     capsys.readouterr()
 
-    assert sync.push(ns(apply=True, category="config"), paired.home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), paired.home_a) == 0
 
     assert "hooks" not in stored_manifest(paired.dest_root, "machine-a")
 
@@ -307,7 +308,7 @@ def test_deleting_the_vouched_setup_and_planting_one_restores_nothing(paired,
     # 2: the Archive holds a Setup under a name nothing vouches for, and
     # nothing was restored. Offered and refused is a pull that did less than
     # it was asked, whatever the reason it would not use it.
-    assert sync.pull(ns(apply=True), paired.home_b) == 2
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 2
     out = capsys.readouterr().out
 
     landed = paired.home_b / ".claude" / "settings.json"
@@ -337,7 +338,7 @@ def test_deleting_the_vouched_setup_and_planting_nothing_is_still_a_refusal(
     """
     stored_object(paired.dest_root, "machine-a").unlink()
 
-    assert sync.pull(ns(apply=True), paired.home_b) == 2, \
+    assert pull_cmd.run(ns(apply=True), paired.home_b) == 2, \
         "the Setup half was denied outright and the pull reported success"
     out = capsys.readouterr().out
 

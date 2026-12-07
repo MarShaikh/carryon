@@ -19,7 +19,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from tests.hostile_archive import record_revision  # noqa: E402
-from carryon import archive, cli, config, keyring, rekey, status, sync  # noqa: E402
+from carryon import archive, cli, config, keyring, rekey, status  # noqa: E402
+from carryon.commands import common, init as init_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.test_sync import (PROJ_REL, UUID_A, UUID_C, UUID_D, UUID_E,  # noqa: E402
                              UUID_F, build_home_a, build_home_b, link_home,
@@ -47,8 +48,8 @@ def two(tmp_path):
     pulled. b holds every branch of the union rule against the Archive."""
     home_a = build_home_a(tmp_path)
     spec = str(tmp_path / "archive")
-    sync.init(ns(dest=spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path)
     link_home(home_b, spec, "machine-b", master_from=home_a)
     return home_a, home_b, spec
@@ -114,9 +115,9 @@ def agreed(two):
     """b has pulled, so both machines and the Archive agree on the memory
     file and b holds its Base. b pushes back so the Sessions are level too."""
     home_a, home_b, spec = two
-    sync.pull(ns(apply=True), home_b)
-    sync.push(ns(apply=True), home_b)
-    sync.pull(ns(apply=True), home_a)
+    pull_cmd.run(ns(apply=True), home_b)
+    push_cmd.run(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_a)
     return home_a, home_b, spec
 
 
@@ -141,7 +142,7 @@ def test_memory_moved_only_here_is_to_push(agreed, capsys):
 def test_memory_moved_only_in_the_archive_is_to_pull(agreed, capsys):
     home_a, home_b, _spec = agreed
     memory_file(home_a).write_text("a's newer note.\n")
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     _code, out = run(home_b, capsys, verbose=True)
     assert memory_line(out).group(1) == "pull", out
 
@@ -149,7 +150,7 @@ def test_memory_moved_only_in_the_archive_is_to_pull(agreed, capsys):
 def test_memory_moved_on_both_sides_is_to_pull(agreed, capsys):
     home_a, home_b, _spec = agreed
     memory_file(home_a).write_text("a's newer note.\n")
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     memory_file(home_b).write_text("b's own note.\n")
     _code, out = run(home_b, capsys, verbose=True)
     assert memory_line(out).group(1) == "pull", out
@@ -197,9 +198,9 @@ def test_a_setup_changed_here_is_to_push(two, capsys):
 def test_a_setup_pushed_elsewhere_is_to_pull(two, capsys):
     home_a, home_b, _spec = two
     # 2, not 0: C's rollout diverged and is filed. The Setup still lands.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     (home_a / ".claude" / "CLAUDE.md").write_text("New instructions.\n")
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     _code, out = run(home_b, capsys)
     assert re.search(
         r"^Setup: machine-a pushed changes \(\d{4}-\d\d-\d\d \d\d:\d\d\) - "
@@ -209,9 +210,9 @@ def test_a_setup_pushed_elsewhere_is_to_pull(two, capsys):
 def test_a_setup_moved_on_both_sides_says_the_pull_replaces_yours(
         two, capsys):
     home_a, home_b, _spec = two
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     (home_a / ".claude" / "CLAUDE.md").write_text("New instructions.\n")
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     (home_b / ".claude" / "CLAUDE.md").write_text("b's instructions.\n")
     _code, out = run(home_b, capsys)
     assert re.search(
@@ -344,7 +345,7 @@ def test_a_session_pull_filed_is_filed_and_not_also_to_pull(two, capsys):
     """C's rollout diverged on b. Once a pull has filed the Archive's copy,
     `sync` cannot close it, so it is reported as filed and nothing else."""
     _home_a, home_b, _spec = two
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     _code, out = run(home_b, capsys, verbose=True)
     assert UUID_C not in "".join(line for line in out.splitlines(True)
                                  if line.startswith("  pull")), out
@@ -355,9 +356,9 @@ def test_a_session_pull_filed_is_filed_and_not_also_to_pull(two, capsys):
 def test_memory_a_pull_filed_is_filed_and_not_also_to_pull(agreed, capsys):
     home_a, home_b, _spec = agreed
     memory_file(home_a).write_text("a's newer note.\n")
-    assert sync.push(ns(apply=True, category="history"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="history"), home_a) == 0
     memory_file(home_b).write_text("b's own note.\n")
-    sync.pull(ns(apply=True, category="history"), home_b)
+    pull_cmd.run(ns(apply=True, category="history"), home_b)
     _code, out = run(home_b, capsys, verbose=True)
     assert memory_line(out) is None, out
     assert "Filed: 1 memory file diverged" in out
@@ -369,11 +370,11 @@ def test_a_setup_pulled_short_of_an_owned_file_still_differs(tmp_path,
     the Setup did not land whole, and b's still differs from the Archive's."""
     home_a = build_home_a(tmp_path)
     spec = str(tmp_path / "archive")
-    sync.init(ns(dest=spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = build_home_b(tmp_path, dotfiles=True)
     link_home(home_b, spec, "machine-b", master_from=home_a)
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     _code, out = run(home_b, capsys)
     assert ("Setup: changed here since your last push - run "
             "`carryon push --apply` to send it") in out.splitlines(), out
@@ -386,7 +387,7 @@ def test_a_setup_file_only_this_machine_has_is_still_to_push(two, capsys):
     _home_a, home_b, _spec = two
     (home_b / ".claude").mkdir(exist_ok=True)
     (home_b / ".claude" / "settings.local.json").write_text('{"b": 1}')
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     _code, out = run(home_b, capsys)
     assert ("Setup: changed here since your last push - run "
             "`carryon push --apply` to send it") in out.splitlines(), out
@@ -394,7 +395,7 @@ def test_a_setup_file_only_this_machine_has_is_still_to_push(two, capsys):
 
 def test_a_setup_pulled_whole_is_in_step(two, capsys):
     _home_a, home_b, _spec = two
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     _code, out = run(home_b, capsys)
     assert "Setup:" not in out, out
 
@@ -403,7 +404,7 @@ def test_an_adapter_reworded_by_an_upgrade_is_not_a_setup_change(two):
     import dataclasses
     from carryon import setup
     home_a, _home_b, _spec = two
-    effective = sync._effective_adapters(config.load(home_a), home_a)
+    effective = common.effective_adapters(config.load(home_a), home_a)
     reworded = {
         key: dataclasses.replace(
             adapter, verified_against="a later version",
@@ -417,9 +418,9 @@ def test_an_adapter_reworded_by_an_upgrade_is_not_a_setup_change(two):
 def test_a_setup_this_machine_would_refuse_still_says_what_to_pull(
         two, capsys):
     home_a, home_b, _spec = two
-    sync.pull(ns(apply=True), home_b)
+    pull_cmd.run(ns(apply=True), home_b)
     (home_a / ".claude" / "CLAUDE.md").write_text("New instructions.\n")
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     claude_md = home_b / ".claude" / "CLAUDE.md"
     claude_md.unlink()
     claude_md.symlink_to(home_b / ".carryon" / "config.json")

@@ -31,9 +31,8 @@ from .history import rel_to_home as _rel_to_home
 
 
 def _effective(cfg, home):
-    # Imported here: sync imports a great deal, and resolve needs one helper.
-    from .sync import _effective_adapters
-    return _effective_adapters(cfg, home)
+    from .commands.common import effective_adapters
+    return effective_adapters(cfg, home)
 
 
 def _filed(home, residue, rel) -> pathlib.Path:

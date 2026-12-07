@@ -30,7 +30,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from carryon import archive, config, destinations, keyring  # noqa: E402
-from carryon import sync  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, push as push_cmd  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 from tests.hostile_archive import build_home_a  # noqa: E402
 
@@ -234,14 +234,14 @@ def test_init_refuses_an_archive_that_is_only_a_pairing_blob(tmp_path,
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
-    assert sync.pair(ns(), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     capsys.readouterr()
 
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, machine="machine-b"), home_b)
 
     assert "--join" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
@@ -257,14 +257,14 @@ def test_init_refuses_an_archive_that_already_exists(tmp_path, capsys):
     nothing anywhere, and there is nothing there for this to find."""
     home_a = build_home_a(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
-    assert sync.push(ns(apply=True), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     capsys.readouterr()
 
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, machine="machine-b"), home_b)
 
     assert "--join" in str(exc.value), "the refusal does not name the cure"
     assert keyring.fetch_master(home=home_b) is None, \
@@ -281,7 +281,7 @@ def test_init_join_refuses_a_destination_with_no_archive_in_it(tmp_path):
     home = tmp_path / "home_b"
     home.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=str(tmp_path / "archive"), join="AAAAAA-AAAAAAAAAA",
+        init_cmd.run(ns(dest=str(tmp_path / "archive"), join="AAAAAA-AAAAAAAAAA",
                      machine="machine-b"), home)
 
     assert "no Archive" in str(exc.value)
@@ -298,7 +298,7 @@ def test_init_probes_before_it_mints_a_key(tmp_path, monkeypatch):
                         lambda dest: "the store would not take the probe")
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=str(tmp_path / "archive"), machine="a"), home)
+        init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="a"), home)
 
     assert "probe" in str(exc.value)
     assert keyring.fetch_master(home=home) is None
@@ -315,8 +315,8 @@ def test_a_join_refused_by_the_probe_says_the_code_was_not_spent(
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     dest_spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
-    assert sync.pair(ns(), home_a) == 0
+    assert init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a) == 0
+    assert pair_cmd.run(ns(), home_a) == 0
     code = re.search(r"--join (\S+)", capsys.readouterr().out).group(1)
 
     monkeypatch.setattr(archive, "reachable",
@@ -324,7 +324,7 @@ def test_a_join_refused_by_the_probe_says_the_code_was_not_spent(
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert "NOT spent" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
@@ -341,7 +341,7 @@ def test_init_says_what_it_checked_in_one_line(tmp_path, capsys):
     home = tmp_path / "home"
     home.mkdir()
     spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=spec, machine="a"), home) == 0
+    assert init_cmd.run(ns(dest=spec, machine="a"), home) == 0
 
     out = capsys.readouterr().out
     line = ("Destination checked: write, read and delete work at "
@@ -356,7 +356,7 @@ def test_a_recovery_key_is_still_shown_once(tmp_path, capsys):
     in front of what `init` already did, not a replacement for it."""
     home = tmp_path / "home"
     home.mkdir()
-    assert sync.init(ns(dest=str(tmp_path / "archive"), machine="a"), home) == 0
+    assert init_cmd.run(ns(dest=str(tmp_path / "archive"), machine="a"), home) == 0
 
     out = capsys.readouterr().out
     assert len(re.findall(RECOVERY_KEY, out)) == 1
@@ -390,7 +390,7 @@ def test_a_git_destination_is_not_probed_and_the_report_says_why(
     home.mkdir()
     origin = bare_origin(tmp_path)
 
-    assert sync.init(ns(dest=str(origin), machine="laptop"), home) == 0
+    assert init_cmd.run(ns(dest=str(origin), machine="laptop"), home) == 0
     out = capsys.readouterr().out
 
     assert commit_count(origin) == 0, \
@@ -410,14 +410,14 @@ def test_occupancy_still_guards_a_git_destination(tmp_path, capsys):
     read side always makes."""
     home_a = build_home_a(tmp_path)
     origin = bare_origin(tmp_path)
-    assert sync.init(ns(dest=str(origin), machine="machine-a"), home_a) == 0
-    assert sync.push(ns(apply=True, category="config"), home_a) == 0
+    assert init_cmd.run(ns(dest=str(origin), machine="machine-a"), home_a) == 0
+    assert push_cmd.run(ns(apply=True, category="config"), home_a) == 0
     capsys.readouterr()
 
     home_b = tmp_path / "home_b"
     home_b.mkdir()
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=str(origin), machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=str(origin), machine="machine-b"), home_b)
 
     assert "--join" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None

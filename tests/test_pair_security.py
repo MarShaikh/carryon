@@ -30,7 +30,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from carryon import archive, config, crypto, keyring, rekey, sync  # noqa: E402
+from carryon import pairing  # noqa: E402
+from carryon import archive, config, crypto, keyring, rekey  # noqa: E402
+from carryon.commands import init as init_cmd, pair as pair_cmd, pull as pull_cmd, push as push_cmd  # noqa: E402
 from carryon.model import Config  # noqa: E402
 from carryon.destinations.directory import DirectoryDestination  # noqa: E402
 
@@ -67,12 +69,12 @@ def paired_machine(tmp_path):
     home = tmp_path / "home_a"
     home.mkdir()
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home)
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home)
     return home, dest_spec
 
 
 def mint(home, capsys) -> str:
-    sync.pair(ns(), home)
+    pair_cmd.run(ns(), home)
     return PAIR_CODE.search(capsys.readouterr().out).group(1)
 
 
@@ -104,7 +106,7 @@ def test_the_pairing_object_name_is_not_derived_from_the_secret(tmp_path,
     """
     home, _ = paired_machine(tmp_path)
     code = mint(home, capsys)
-    locator, secret = sync.parse_pairing_code(code)
+    locator, secret = pairing.parse_pairing_code(code)
 
     keys = DirectoryDestination(tmp_path / "archive").list(archive.PAIR_PREFIX)
     assert len(keys) == 1
@@ -127,19 +129,19 @@ def test_the_secret_half_keeps_its_full_entropy_behind_the_wrap(tmp_path,
     50-bit secret is still 50 bits, and it is all PBKDF2 ever sees."""
     home, _ = paired_machine(tmp_path)
     code = mint(home, capsys)
-    locator, secret = sync.parse_pairing_code(code)
+    locator, secret = pairing.parse_pairing_code(code)
 
-    assert len(locator) == sync.LOCATOR_CHARS == 6
-    assert len(secret) == sync.SECRET_CHARS == 10
-    assert set(locator) <= set(sync.PAIR_ALPHABET)
-    assert set(secret) <= set(sync.PAIR_ALPHABET)
-    assert len(sync.PAIR_ALPHABET) == 32, "5 bits per character"
+    assert len(locator) == pairing.LOCATOR_CHARS == 6
+    assert len(secret) == pairing.SECRET_CHARS == 10
+    assert set(locator) <= set(pairing.PAIR_ALPHABET)
+    assert set(secret) <= set(pairing.PAIR_ALPHABET)
+    assert len(pairing.PAIR_ALPHABET) == 32, "5 bits per character"
 
     # Independently drawn: 200 mints, no repeated locator and no locator that
     # is a slice of its own secret.
     seen = set()
     for _ in range(200):
-        loc, sec = sync.parse_pairing_code(sync.new_pairing_code())
+        loc, sec = pairing.parse_pairing_code(pairing.new_pairing_code())
         assert loc not in seen
         seen.add(loc)
         assert loc not in sec
@@ -151,14 +153,14 @@ def test_a_wrong_secret_leaves_the_pairing_object_in_place(tmp_path, capsys):
     blob is still there for the right code afterwards."""
     home_a, dest_spec = paired_machine(tmp_path)
     code = mint(home_a, capsys)
-    locator, secret = sync.parse_pairing_code(code)
+    locator, secret = pairing.parse_pairing_code(code)
 
     wrong_char = "Z" if secret[-1] != "Z" else "Y"
     typo = locator + secret[:-1] + wrong_char
 
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=typo, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=typo, machine="machine-b"), home_b)
     assert "wrong or expired code" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
 
@@ -167,7 +169,7 @@ def test_a_wrong_secret_leaves_the_pairing_object_in_place(tmp_path, capsys):
         "a failed unwrap must leave the blob for the right code to claim"
 
     home_c = fresh_home(tmp_path, "home_c")
-    assert sync.init(ns(dest=dest_spec, join=code, machine="machine-c"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-c"),
                      home_c) == 0
     assert keyring.fetch_master(home=home_c) == \
         keyring.fetch_master(home=home_a)
@@ -288,11 +290,11 @@ def test_pull_warns_when_the_archive_serves_an_older_index(tmp_path, capsys):
     archive.save_index(dest, master, index)      # revision 2
     archive.save_index(dest, master, index)      # revision 3
 
-    sync.pull(ns(apply=True), home)              # marks revision 3 as seen
+    pull_cmd.run(ns(apply=True), home)              # marks revision 3 as seen
     capsys.readouterr()
 
     dest.write(archive.INDEX_KEY, old_blob)      # the rollback
-    assert sync.pull(ns(apply=True), home) == 0, \
+    assert pull_cmd.run(ns(apply=True), home) == 0, \
         "a rollback warns, it does not fail"
     out = capsys.readouterr().out
     assert "rolled back" in out or "rollback" in out
@@ -303,7 +305,7 @@ def test_a_first_pull_against_a_fresh_archive_warns_about_nothing(tmp_path,
                                                                   capsys):
     home, _ = paired_machine(tmp_path)
     capsys.readouterr()
-    sync.pull(ns(apply=True), home)
+    pull_cmd.run(ns(apply=True), home)
     assert "rolled back" not in capsys.readouterr().out
 
 
@@ -315,10 +317,10 @@ def test_a_dry_run_pull_writes_no_high_water_mark(tmp_path, capsys):
     archive.save_index(dest, keyring.fetch_master(home=home),
                        archive.Index())
 
-    sync.pull(ns(), home)
+    pull_cmd.run(ns(), home)
     assert not state.exists()
 
-    sync.pull(ns(apply=True), home)
+    pull_cmd.run(ns(apply=True), home)
     marks = json.loads(state.read_text())["destinations"]
     assert marks[str(tmp_path / "archive")]["index_revision"] == 1
 
@@ -330,7 +332,7 @@ def test_the_pairing_blob_never_shows_the_master_key(tmp_path, capsys):
     home, _ = paired_machine(tmp_path)
     master = keyring.fetch_master(home=home)
     code = mint(home, capsys)
-    locator, _ = sync.parse_pairing_code(code)
+    locator, _ = pairing.parse_pairing_code(code)
 
     blob = DirectoryDestination(tmp_path / "archive").read(
         archive.pairing_key(locator))
@@ -349,11 +351,11 @@ def test_an_expired_code_is_still_refused_and_burnt(tmp_path, capsys,
     code = mint(home_a, capsys)
 
     real_now = time.time()
-    monkeypatch.setattr(sync.time, "time",
-                        lambda: real_now + sync.PAIRING_TTL_SECONDS + 60)
+    monkeypatch.setattr(time, "time",
+                        lambda: real_now + pairing.PAIRING_TTL_SECONDS + 60)
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert "expired" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
@@ -369,7 +371,7 @@ def test_a_tampered_pairing_blob_is_refused_and_not_burnt(tmp_path, capsys):
     delete burns a code that still works."""
     home_a, dest_spec = paired_machine(tmp_path)
     code = mint(home_a, capsys)
-    locator, _ = sync.parse_pairing_code(code)
+    locator, _ = pairing.parse_pairing_code(code)
 
     dest = DirectoryDestination(tmp_path / "archive")
     key = archive.pairing_key(locator)
@@ -379,7 +381,7 @@ def test_a_tampered_pairing_blob_is_refused_and_not_burnt(tmp_path, capsys):
 
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     message = str(exc.value)
     assert "tamper" in message or "not a carryon pairing" in message, message
@@ -444,8 +446,8 @@ def two_session_archive(tmp_path, capsys):
     """A pushed Archive and a second machine ready to pull from it."""
     home_a = build_home_with_two_sessions(tmp_path)
     dest_spec = str(tmp_path / "archive")
-    sync.init(ns(dest=dest_spec, machine="machine-a"), home_a)
-    assert sync.push(ns(apply=True), home_a) == 0
+    init_cmd.run(ns(dest=dest_spec, machine="machine-a"), home_a)
+    assert push_cmd.run(ns(apply=True), home_a) == 0
     home_b = tmp_path / "home_u"
     (home_b / ".claude").mkdir(parents=True)
     link_home(home_b, dest_spec, "machine-b", master_from=home_a)
@@ -471,7 +473,7 @@ def test_a_tampered_session_costs_that_session_and_not_the_pull(tmp_path,
 
         # Flagged, not raised: a finished pull reports its shortfall
     # in the exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     landed = landed_project(home_b)
@@ -499,7 +501,7 @@ def test_a_tampered_project_residue_is_skipped_the_same_way(tmp_path, capsys):
 
     # Flagged, not raised: a finished pull reports its shortfall in the
     # exit code (ADR-0012) so sync's push half still runs.
-    assert sync.pull(ns(apply=True), home_b) == 2
+    assert pull_cmd.run(ns(apply=True), home_b) == 2
     out = capsys.readouterr().out
 
     assert (landed_project(home_b) / (UUID_ONE + ".jsonl")).is_file()
@@ -525,7 +527,7 @@ def replant_payload(tmp_path, home, code, **fields) -> tuple:
     Under the real secret, so everything up to and including the unwrap
     succeeds and what is being tested is the check after it.
     """
-    parts = sync.parse_pairing_code(code)
+    parts = pairing.parse_pairing_code(code)
     dest = DirectoryDestination(tmp_path / "archive")
     key = archive.pairing_key(parts.locator)
     payload = dict(master=keyring.fetch_master(home=home).hex())
@@ -542,7 +544,7 @@ def test_a_pairing_payload_nested_past_the_limit_is_refused_by_name():
     Unwrapping is what it takes to reach it, so this is a damaged blob rather
     than an attack, and a damaged blob is refused by name like any other."""
     with pytest.raises(SystemExit):
-        sync._pairing_payload(b"[" * 200000)
+        pairing.read_payload(b"[" * 200000)
 
 
 def test_a_payload_that_records_no_creation_time_does_not_burn_the_code(
@@ -558,7 +560,7 @@ def test_a_payload_that_records_no_creation_time_does_not_burn_the_code(
 
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert "pairing" in str(exc.value), "the refusal does not name the object"
     assert keyring.fetch_master(home=home_b) is None
@@ -578,7 +580,7 @@ def test_a_payload_whose_creation_time_is_not_a_number_is_refused(tmp_path,
 
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit):
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert keyring.fetch_master(home=home_b) is None
     assert dest.read(key) is not None, \
@@ -596,11 +598,11 @@ def test_a_creation_time_of_nan_does_not_mint_a_code_that_never_expires(
     replant_payload(tmp_path, home_a, code, created_at=float("nan"))
 
     real_now = time.time()
-    monkeypatch.setattr(sync.time, "time",
-                        lambda: real_now + sync.PAIRING_TTL_SECONDS * 100)
+    monkeypatch.setattr(time, "time",
+                        lambda: real_now + pairing.PAIRING_TTL_SECONDS * 100)
     home_b = fresh_home(tmp_path, "home_b")
     with pytest.raises(SystemExit):
-        sync.init(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
+        init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
     assert keyring.fetch_master(home=home_b) is None, \
         "a code with no usable creation time paired a machine anyway"
@@ -612,7 +614,15 @@ def test_an_ordinary_pairing_payload_still_joins(tmp_path, capsys):
     code = mint(home_a, capsys)
     home_b = fresh_home(tmp_path, "home_b")
 
-    assert sync.init(ns(dest=dest_spec, join=code, machine="machine-b"),
+    assert init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"),
                      home_b) == 0
     assert keyring.fetch_master(home=home_b) == keyring.fetch_master(
         home=home_a)
+
+
+def test_a_creation_time_past_a_floats_range_is_refused_by_name():
+    """JSON carries integers of any size and float() raises on one past its range, which was
+    an OverflowError out of `init --join` rather than the refusal every other bad payload gets."""
+    raw = json.dumps({"master": "00" * 32, "created_at": 10 ** 400}).encode()
+    with pytest.raises(SystemExit, match="did not open into a pairing payload"):
+        pairing.read_payload(raw)

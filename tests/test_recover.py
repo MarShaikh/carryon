@@ -29,7 +29,8 @@ from carryon import state  # noqa: E402
 from carryon import fs  # noqa: E402
 from carryon import archive, cli, config, crypto, destinations  # noqa: E402
 from carryon.model import Config  # noqa: E402
-from carryon import keyring, prompting, sync  # noqa: E402
+from carryon import keyring, prompting  # noqa: E402
+from carryon.commands import common, init as init_cmd  # noqa: E402
 
 RECOVERY_KEY = re.compile(r"[A-Z2-7]{4}(?:-[A-Z2-7]{4}){7}")
 
@@ -71,7 +72,7 @@ def founded_archive(tmp_path, capsys, revision=1):
     home_a = tmp_path / "home_a"
     home_a.mkdir()
     spec = str(tmp_path / "archive")
-    assert sync.init(ns(dest=spec, machine="machine-a"), home_a) == 0
+    assert init_cmd.run(ns(dest=spec, machine="machine-a"), home_a) == 0
     key = RECOVERY_KEY.search(capsys.readouterr().out).group(0)
     master = keyring.fetch_master(home=home_a)
     dest = destinations.from_spec(spec, home_a)
@@ -141,7 +142,7 @@ def test_without_a_terminal_recover_refuses_before_anything(
                         lambda *a, **k: touched.append(a))
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
     assert "terminal" in message and "recovery key" in message
@@ -158,7 +159,7 @@ def test_the_right_key_opens_the_archive_and_is_kept(
     home = bare_home(tmp_path)
     a_terminal(monkeypatch, key.lower().replace("-", " "))
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
 
@@ -178,7 +179,7 @@ def test_a_mistyped_key_is_asked_again_with_the_reason(
     home = bare_home(tmp_path)
     prompts = a_terminal(monkeypatch, "AAAA-BBBB", key[:-1] + "0", key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
 
@@ -195,7 +196,7 @@ def test_end_of_input_at_the_key_cancels(tmp_path, monkeypatch, capsys):
     a_terminal(monkeypatch)  # no answers: the first read is EOF
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     assert "cancelled" in str(exc.value)
     assert_nothing_stored(home, before)
@@ -209,7 +210,7 @@ def test_the_key_is_asked_before_the_destination(tmp_path, monkeypatch,
                         lambda home=None: [(spec, "the archive")])
     prompts = a_terminal(monkeypatch, key, "1")
 
-    assert sync.init(ns(recover=True, machine="machine-b"), home) == 0
+    assert init_cmd.run(ns(recover=True, machine="machine-b"), home) == 0
 
     assert "recovery key" in prompts[0].lower(), prompts
     assert config.load(home).destination == spec
@@ -226,7 +227,7 @@ def test_a_key_to_another_archive_is_refused(tmp_path, monkeypatch, capsys):
     a_terminal(monkeypatch, other)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     out = capsys.readouterr().out
     assert "not the recovery key" in out
@@ -244,7 +245,7 @@ def test_an_empty_destination_has_nothing_to_recover(tmp_path, monkeypatch):
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
     assert "nothing to recover" in message
@@ -263,7 +264,7 @@ def test_sessions_without_an_index_are_the_removal_refusal(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     assert "no Index" in str(exc.value)
     assert_nothing_stored(home, before)
@@ -282,7 +283,7 @@ def test_objects_without_an_index_do_not_suggest_plain_init(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
     assert "no Index" in message
@@ -299,7 +300,7 @@ def test_a_failed_probe_says_nothing_was_stored_not_a_pairing_code(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
     assert "reachability probe" in message
@@ -331,7 +332,7 @@ def test_an_existing_config_is_used_and_left_byte_for_byte(
     monkeypatch.setattr("socket.gethostname", lambda: "bad/name")
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True), home) == 0
+    assert init_cmd.run(ns(recover=True), home) == 0
     out = capsys.readouterr().out
 
     assert fs.config_path(home).read_bytes() == original
@@ -349,7 +350,7 @@ def test_a_dest_that_disagrees_with_the_config_is_refused(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=str(tmp_path / "elsewhere")), home)
+        init_cmd.run(ns(recover=True, dest=str(tmp_path / "elsewhere")), home)
 
     message = str(exc.value)
     assert "--dest" in message and spec in message
@@ -365,7 +366,7 @@ def test_a_machine_that_disagrees_with_the_config_is_refused(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, machine="other-name"), home)
+        init_cmd.run(ns(recover=True, machine="other-name"), home)
 
     message = str(exc.value)
     assert "--machine" in message and "laptop-name" in message
@@ -378,7 +379,7 @@ def test_agreeing_flags_are_fine(tmp_path, monkeypatch, capsys):
     original = kept_config(home, spec)
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="laptop-name"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="laptop-name"),
                      home) == 0
     assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == master
@@ -392,7 +393,7 @@ def test_without_a_config_a_bad_machine_name_is_refused_before_the_key(
     prompts = a_terminal(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="a/b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="a/b"), home)
 
     assert "machine name" in str(exc.value)
     assert not prompts, "a name that will be refused should not cost a key"
@@ -413,7 +414,7 @@ def test_a_removed_index_this_machine_had_seen_is_refused(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True), home)
+        init_cmd.run(ns(recover=True), home)
 
     assert "refusing to recover" in str(exc.value)
     assert_nothing_stored(home, before)
@@ -427,7 +428,7 @@ def test_a_rolled_back_index_warns_and_recovers(tmp_path, monkeypatch,
     record_revision(home, spec, 7)
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True), home) == 0
+    assert init_cmd.run(ns(recover=True), home) == 0
     out = capsys.readouterr().out
 
     assert "warning:" in out and "rolled back" in out
@@ -446,7 +447,7 @@ def test_a_machine_that_holds_a_key_is_refused(tmp_path, monkeypatch, capsys):
     prompts = a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     assert "already holds a master key" in str(exc.value)
     assert not prompts
@@ -463,7 +464,7 @@ def test_a_corrupt_key_is_refused_not_written_over(tmp_path, monkeypatch,
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     assert "is not the hex carryon wrote" in str(exc.value)
     assert path.read_text() == "not hex\n"
@@ -475,14 +476,14 @@ def test_a_corrupt_key_is_refused_not_written_over(tmp_path, monkeypatch,
 def test_the_no_key_refusal_names_recover(tmp_path):
     home = bare_home(tmp_path)
     with pytest.raises(SystemExit) as exc:
-        sync._require_master(home)
+        common.require_master(home)
     assert "carryon init --recover" in str(exc.value)
 
 
 def test_the_push_no_key_refusal_still_names_capture(tmp_path):
     home = bare_home(tmp_path)
     with pytest.raises(SystemExit) as exc:
-        sync._require_master(home, for_push=True)
+        common.require_master(home, for_push=True)
     message = str(exc.value)
     assert "carryon init --recover" in message
     assert "capture --out" in message
@@ -511,7 +512,7 @@ def test_a_config_that_cannot_be_written_leaves_no_key(
     monkeypatch.setattr(config, "save", full_disk)
 
     with pytest.raises(SystemExit):
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     assert keyring.fetch_master(home=home) is None
 
@@ -526,7 +527,7 @@ def test_a_dest_spelt_differently_but_naming_the_same_place_agrees(
     original = kept_config(home, "~/archive")
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True, dest=str(tmp_path / "archive")),
+    assert init_cmd.run(ns(recover=True, dest=str(tmp_path / "archive")),
                      home) == 0
     assert fs.config_path(home).read_bytes() == original
     assert keyring.fetch_master(home=home) == master
@@ -546,7 +547,7 @@ def test_a_config_that_will_not_load_says_to_fix_or_remove_it(
     prompts = a_terminal(monkeypatch)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True, machine="good"), home)
+        init_cmd.run(ns(recover=True, machine="good"), home)
 
     message = str(exc.value)
     assert str(path) in message
@@ -571,7 +572,7 @@ def test_the_index_is_read_once(tmp_path, monkeypatch, capsys):
                         "read", counting)
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     assert len(reads) == 1, reads
 
@@ -588,7 +589,7 @@ def test_a_key_that_parses_but_does_not_open_is_asked_again_in_place(
     slip = ("B" if key[0] != "B" else "C") + key[1:]
     prompts = a_terminal(monkeypatch, slip, "1", key)
 
-    assert sync.init(ns(recover=True, machine="machine-b"), home) == 0
+    assert init_cmd.run(ns(recover=True, machine="machine-b"), home) == 0
 
     assert len(prompts) == 3, "key, Destination, key - the menu once"
     assert keyring.fetch_master(home=home) == master
@@ -607,7 +608,7 @@ def test_a_removed_index_refusal_does_not_say_push(tmp_path, monkeypatch,
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit) as exc:
-        sync.init(ns(recover=True), home)
+        init_cmd.run(ns(recover=True), home)
 
     message = str(exc.value)
     assert "refusing to recover" in message
@@ -622,7 +623,7 @@ def test_a_blank_key_is_not_called_a_remote_credential(
     home = bare_home(tmp_path)
     a_terminal(monkeypatch, "  ", key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
     assert "nothing was entered" in out
@@ -641,7 +642,7 @@ def test_handpicks_in_a_config_with_no_destination_survive(
     config.save(cfg, home)
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True, dest=spec), home) == 0
+    assert init_cmd.run(ns(recover=True, dest=spec), home) == 0
 
     after = config.load(home)
     assert after.destination == spec
@@ -661,7 +662,7 @@ def test_recover_says_once_per_command_that_state_is_unreadable(
     capsys.readouterr()
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True), home) == 0
+    assert init_cmd.run(ns(recover=True), home) == 0
     assert "would not read" in capsys.readouterr().out
 
 
@@ -676,7 +677,7 @@ def test_a_right_key_says_so_before_anything_else(
     home = bare_home(tmp_path)
     a_terminal(monkeypatch, key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
 
@@ -695,7 +696,7 @@ def test_accepted_comes_once_after_a_wrong_key(tmp_path, monkeypatch, capsys):
     other, _ = crypto.new_recovery_key()
     a_terminal(monkeypatch, other, key)
 
-    assert sync.init(ns(recover=True, dest=spec, machine="machine-b"),
+    assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
     assert out.count("recovery key accepted") == 1
@@ -711,14 +712,14 @@ def test_a_refused_recovery_never_says_accepted(tmp_path, monkeypatch,
     a_terminal(monkeypatch, other)
 
     with pytest.raises(SystemExit):
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
     assert "accepted" not in capsys.readouterr().out
 
     empty = tmp_path / "empty"
     empty.mkdir()
     a_terminal(monkeypatch, other)
     with pytest.raises(SystemExit):
-        sync.init(ns(recover=True, dest=str(empty), machine="machine-c"),
+        init_cmd.run(ns(recover=True, dest=str(empty), machine="machine-c"),
                   bare_home(tmp_path, "home_c"))
     assert "accepted" not in capsys.readouterr().out
 
@@ -736,5 +737,5 @@ def test_an_index_that_opens_but_will_not_parse_never_says_accepted(
     a_terminal(monkeypatch, key)
 
     with pytest.raises(SystemExit):
-        sync.init(ns(recover=True, dest=spec, machine="machine-b"), home)
+        init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
     assert "accepted" not in capsys.readouterr().out

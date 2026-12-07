@@ -140,9 +140,9 @@ def _quietly(step, home):
 
 
 def _push_history(home, said):
-    from . import sync
+    from .commands import push
 
-    code = sync.push(argparse.Namespace(apply=True, category="history",
+    code = push.run(argparse.Namespace(apply=True, category="history",
                                         agent=None, verbose=False), home)
     if code != 0:
         return _Failed(_last_line(said.getvalue())
@@ -172,7 +172,7 @@ def log(home, line: str) -> None:
     """Append one line to ~/.carryon/hook.log, keeping the last LOG_KEEP.
     Never raises: a log that cannot be written is one more thing nobody is
     there to hear."""
-    from .sync import _utc_now
+    from .commands.common import utc_now as _utc_now
 
     try:
         path = fs.state_write_path(home, LOG_NAME)
@@ -195,7 +195,7 @@ def _record(home, failed, waiting) -> None:
     """What the last session end found, for `status` and the next session
     start. What was waiting is kept from the run before when this one could
     not look, so one failed push does not hide a newer Setup."""
-    from .sync import _utc_now
+    from .commands.common import utc_now as _utc_now
 
     try:
         path = fs.state_write_path(home, RECORD_NAME)
