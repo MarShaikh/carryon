@@ -55,13 +55,14 @@ def subset(value: str | None, known: Collection[str], label: str) -> frozenset[s
         return None
     chosen = frozenset(v.strip() for v in value.split(",") if v.strip())
     if not chosen:
-        raise SystemExit(f"--{label} names nothing - leave the flag out to mean everything, or "
-                         f"give it one of: {', '.join(known)}")
+        raise SystemExit(f"--{label} is empty; omit it for all, or choose from: "
+                         f"{', '.join(known)}")
     all_ok = label == "category"
     unknown = chosen - set(known) - ({"all"} if all_ok else set())
     if unknown:
+        plural = "categories" if label == "category" else f"{label}s"
         raise SystemExit(f"unknown {label}: {', '.join(sorted(unknown))}\n"
-                         f"known {label}s: {', '.join(known)}")
+                         f"known {plural}: {', '.join(known)}")
     return None if all_ok and "all" in chosen else chosen
 
 

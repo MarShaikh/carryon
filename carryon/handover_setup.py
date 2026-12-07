@@ -18,7 +18,7 @@ from typing import Literal
 
 from carryon import config, fs, secrets
 from carryon.model import is_list, is_object
-from carryon.text import printable
+from carryon.text import counted, printable
 
 IMPORT_LINE = "@~/.codex/AGENTS.md"
 _CLAUDE_MD = "~/.claude/CLAUDE.md"
@@ -200,6 +200,6 @@ def _mcp_servers(home: Path, identities: config.StateIdentities, *,
     already = sum(1 for _, o in outcomes if o.added == "already")
     said = [note for _, o in outcomes if o.added == "added" for note in o.notes]
     if added or already:
-        said.insert(0, f"{'Added' if apply else 'Would add'} {added} MCP server(s) to Claude "
-                    "Code" + (f"; {already} already there" if already else "") + ".")
+        said.insert(0, f"{'Added' if apply else 'Would add'} {counted(added, 'MCP server')} "
+                    "to Claude Code" + (f"; {already} already there" if already else "") + ".")
     return said, [(label, o.why) for label, o in outcomes if o.added == "refused"]

@@ -52,9 +52,8 @@ def _text(entry: dict[str, object], name: str, *, optional: bool = False) -> str
     if (value is None and optional) or isinstance(value, str):
         return value
     if value is None:
-        raise ValueError(f"it records no '{name}', which carryon writes in every entry")
-    raise ValueError(f"it records '{name}' as a {type(value).__name__} where carryon writes a "
-                     "string")
+        raise ValueError(f"missing required field '{name}'")
+    raise ValueError(f"field '{name}' must be a string")
 
 
 def _shown(entry: dict[str, object], name: str) -> str:
@@ -70,7 +69,7 @@ def _extra(entry: dict[str, object], known: tuple[str, ...]) -> tuple[tuple[str,
 def _main(entry: dict[str, object]) -> Main:
     size = entry.get("main_size")
     if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0):
-        raise ValueError(f"it records 'main_size' as {size!r} where carryon writes a length")
+        raise ValueError(f"field 'main_size' must be a non-negative integer, got {size!r}")
     return Main(_text(entry, "main_path", optional=True) or "",
                 _text(entry, "main_sha256", optional=True) or "", size)
 
@@ -113,14 +112,11 @@ def typed_entry(catalogue: Catalogue, bad_key: str | None,
 def _typed_or_raise(catalogue: Catalogue, why: str | None,
                     entry: object) -> HistoryEntry | SetupEntry:
     if why is not None:
-        raise ValueError(f"its key in the '{catalogue}' catalogue is {why}. A catalogue key is "
-                         "what the object it stands for is sealed and named under")
+        raise ValueError(f"invalid '{catalogue}' key ({why})")
     if not is_object(entry):
-        raise ValueError(f"the '{catalogue}' catalogue holds a {type(entry).__name__} under that "
-                         "name where carryon writes an object")
+        raise ValueError(f"invalid '{catalogue}' entry (expected a JSON object)")
     if catalogue == "setups":
         if not (stamp := _text(entry, "stamp")):
-            raise ValueError("it records an empty 'stamp', which would vouch for any Setup "
-                             "that has none")
+            raise ValueError("missing or empty 'stamp'")
         return SetupEntry(_shown(entry, "pushed_at"), stamp, _extra(entry, _SETUP_FIELDS))
     return history_entry(catalogue, entry)

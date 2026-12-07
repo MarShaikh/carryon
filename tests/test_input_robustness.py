@@ -436,7 +436,7 @@ def test_a_session_pushed_without_a_cwd_still_pulls(tmp_path, capsys):
     assert pull_cmd.run(ns(apply=True), home_b) == 0, \
         "a Session carryon itself pushed without a cwd stopped the pull"
     out = capsys.readouterr().out
-    assert U1 in out and "cwd" in out, \
+    assert U1 in out and "working directory" in out, \
         "the cwd-less Session was neither restored nor named"
     assert restored_sessions(home_b) == {U2}, \
         "the Sessions that do have a cwd stopped landing"

@@ -233,11 +233,11 @@ def _load_settings(home: Path) -> tuple[Path, dict[str, object]]:
     try:
         settings: object = json.loads(data.decode("utf-8")) if data.strip() else {}
     except (UnicodeDecodeError, ValueError) as exc:
-        raise SystemExit(f"~/.claude/settings.json is not JSON carryon can read ({exc}); fix "
-                         "it, then install the hooks.") from None
+        raise SystemExit(f"~/.claude/settings.json is not valid JSON ({exc}); fix it and try "
+                         "again.") from None
     if not is_object(settings) or not is_object(settings.get("hooks", {})):
-        raise SystemExit("~/.claude/settings.json is not shaped the way Claude Code writes it "
-                         "(an object, with `hooks` an object); carryon will not edit it.")
+        raise SystemExit("~/.claude/settings.json has an unexpected structure (expected a JSON "
+                         "object with a `hooks` object); left unchanged.")
     return path, settings
 
 
@@ -322,7 +322,7 @@ def _finish(path: Path, settings: dict[str, object], home: Path, change: _Change
     for line in change.lines:
         print(f"  {line}")
     if not apply:
-        print("\nDry run. Re-run with --apply to write it.")
+        print("\nDry run - add --apply to write")
         return 0
     why = fs.write_owned(path, (json.dumps(settings, indent=2) + "\n").encode("utf-8"), home)
     if why is not None:

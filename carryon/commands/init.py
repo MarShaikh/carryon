@@ -49,7 +49,6 @@ class Wording:
 
     leg: str
     run: str
-    not_it: str
     unspent: str
 
 
@@ -147,10 +146,8 @@ def existing(asked: Asked, home: Path, said: Wording) -> Existing:
                                   else given == have))
         if not same:
             raise SystemExit(
-                f"{flag} {printable(given or '')!r} disagrees with this machine's config, which "
-                f"says {printable(have)!r} ({path}). {said.leg} puts the key back and keeps the "
-                f"config as it is, so changing either is not {said.not_it}: drop {flag}, or "
-                f"edit that file first. {said.unspent}")
+                f"{flag} {printable(given or '')!r} conflicts with {path} "
+                f"({printable(have)!r}). Omit {flag}, or edit {path} first. {said.unspent}")
     return Existing(home, cfg, kept=True, spec=cfg.destination, machine=cfg.machine, path=path)
 
 
@@ -169,9 +166,8 @@ def config_line(have: Existing) -> str:
             else f"config written to {have.path}")
 
 
-_NO_RECOVERY_KEY = ("nothing was entered - a paste that did not take; type or paste the "
-                    "recovery key again")
-_RECOVERY = Wording("Recovery", "carryon init --recover", "recovery", "Nothing was stored.")
+_NO_RECOVERY_KEY = "empty input; type or paste the recovery key again"
+_RECOVERY = Wording("Recovery", "carryon init --recover", "Nothing was stored.")
 _RESTORE_FIRST = ("Restore an earlier copy of the Archive (a git Destination keeps one in its "
                   "history), then run `carryon init --recover` again. Nothing was stored.")
 
@@ -218,13 +214,11 @@ def _opened(dest: destinations.Destination, master: bytes) -> tuple[bytes, archi
             raw = crypto.unseal(blob, master, archive.INDEX_LABEL)
             break
         except crypto.CryptoError:
-            print(f"that is not the recovery key for the Archive at {dest.describe()}: its Index "
-                  "will not open under it. It may be a key from another `carryon init`, or one "
-                  "letter off. Nothing has been stored - type it again, or press Ctrl-D to "
-                  "stop.")
+            print(f"that recovery key does not open the Archive at {dest.describe()}. "
+                  "Nothing was stored; check for typos or try another key (Ctrl-D to cancel).")
             master = _ask_recovery_key()
     index = archive.parse_index(raw)
-    print(f"recovery key accepted: it opened the Archive's Index at {dest.describe()}.")
+    print("recovery key accepted.")
     return master, index
 
 
@@ -238,13 +232,12 @@ def _refuse_nothing_there(dest: destinations.Destination, index: archive.Index,
     if archive.occupied(dest):
         raise SystemExit(f"there is no Index at {dest.describe()}, but there are carryon objects "
                          f"there, so the recovery key can't be checked. {_RESTORE_FIRST}")
-    raise SystemExit(f"nothing to recover at {dest.describe()}: there is no Archive there to "
-                     "prove this recovery key against. Check the spec against the one your "
-                     "other machines use (a synced folder may still be syncing). To start a new "
-                     "Archive, run `carryon init` without --recover. Nothing was stored.")
+    raise SystemExit(f"no Archive found at {dest.describe()}. Check the Destination spec "
+                     "(a synced folder may still be syncing), or run `carryon init` without "
+                     "--recover to start a new Archive. Nothing was stored.")
 
 
-_JOINING = Wording("Joining", "carryon init --join CODE", "joining this machine back",
+_JOINING = Wording("Joining", "carryon init --join CODE",
                    "Nothing was stored, and the code is still good.")
 
 
@@ -262,19 +255,17 @@ def _join(asked: Asked, home: Path, typed: str) -> int:
     blob = dest.read(key)
     if blob is None:
         raise SystemExit(
-            (f"no Archive at {spec!r} - carryon found nothing there at all. Check the spec "
-             "against the one `carryon pair` printed on the paired machine; a synced folder "
-             "may also still be syncing." if not dest.list(archive.PREFIX + "/") else
-             "no pairing blob for that code - mistyped, already used, or never minted. Run "
-             "`carryon pair` on a paired machine for a fresh one.") + from_config)
+            (f"no Archive found at {spec!r}. Check the Destination spec from `carryon pair` "
+             "(a synced folder may still be syncing)." if not dest.list(archive.PREFIX + "/") else
+             "pairing code not found - mistyped, already used, or expired. Run `carryon pair` on "
+             "a paired machine for a new one.") + from_config)
     choosing.confirm_joining(dest)
     payload = _unwrapped(blob, code.secret)
     burnt = dest.delete(key)
     if time.time() - payload.created_at > pairing.PAIRING_TTL_SECONDS:
-        raise SystemExit("that pairing code expired (codes live 24 hours) and has now been "
-                         "deleted - mint a fresh one with `carryon pair`")
-    print(f"pairing code accepted: it unwrapped the key the paired machine left at "
-          f"{dest.describe()}.")
+        raise SystemExit("pairing code expired (codes are valid for 24 hours). Run `carryon pair` "
+                         "for a new one.")
+    print("pairing code accepted.")
     seen = states.load(home, spec)
     states.warn_rolled_back(seen, archive.Index(revision=payload.index_revision))
     seen.see(payload.index_revision)
@@ -282,9 +273,9 @@ def _join(asked: Asked, home: Path, typed: str) -> int:
     choosing.report(dest)
     print(f"paired as {have.machine!r}: this machine now opens the Archive\n{config_line(have)}")
     if not burnt:
-        print(f"warning: the pairing blob at {printable(key)} is still in the Archive, so that "
-              "code is STILL LIVE until it expires (24 hours) and anyone who has seen it can "
-              "join with it. Remove that object by hand, or treat the code as known.")
+        print(f"warning: could not delete {printable(key)} from the Archive; the pairing code "
+              "remains usable until it expires (24 hours). Remove that object manually or treat "
+              "the code as compromised.")
     return 0
 
 
@@ -299,7 +290,6 @@ def _unwrapped(blob: bytes, secret: str) -> pairing.Payload:
     try:
         raw = crypto.unwrap_key(blob, secret)
     except crypto.CryptoError:
-        raise SystemExit("wrong or expired code - the pairing blob would not unwrap under it. "
-                         "The blob was left in place, so the right code still works; mint a "
-                         "fresh one with `carryon pair` if in doubt.") from None
+        raise SystemExit("wrong or expired pairing code. Nothing was consumed, so the right code "
+                         "still works; run `carryon pair` for a new one if unsure.") from None
     return pairing.read_payload(raw)

@@ -20,21 +20,20 @@ class ObjectRefused(SystemExit):
 
 def member_refusal(name: str) -> str | None:
     if "\x00" in name:
-        return "a name holding a NUL"
+        return "contains a NUL byte"
     path = PurePosixPath(name)
     if not path.parts:
-        return "a name that is the root itself rather than a file under it"
+        return "empty path"
     if path.is_absolute() or ".." in path.parts:
-        return "a path that escapes the root it would be restored under"
+        return "path escapes destination directory"
     return None
 
 
 def tar_members(tar_bytes: bytes, what: object = None) -> Iterator[tuple[str, bytes]]:
     """(name, bytes) of every file in an unsealed tar; ObjectRefused before any if one is bad."""
     label = printable(str(what)) if what is not None else "a stored Archive object"
-    damaged = ("The seal proves a master key holder wrote those bytes, so this is damage at the "
-               "Destination rather than tampering - nothing was read from it. Push it again from "
-               "a machine that still holds it, or restore an earlier copy of the Archive.")
+    damaged = ("Nothing was read from it; push again from a machine that still has it, or "
+               "restore an earlier copy of the Archive.")
     try:
         # "r:" reads a plain tar only: pack() writes nothing else, and auto-detected compression
         # would raise outside the errors below and decompress whatever it is handed.
@@ -43,13 +42,12 @@ def tar_members(tar_bytes: bytes, what: object = None) -> Iterator[tuple[str, by
             bad = next(((m.name, why) for m in files
                         if (why := member_refusal(m.name)) is not None), None)
             if bad is not None:
-                raise ObjectRefused(f"{label} holds a member named {printable(bad[0])}, and that "
-                                    f"is {bad[1]}. {damaged}")
+                raise ObjectRefused(f"{label} has an invalid member path {printable(bad[0])} "
+                                    f"({bad[1]}). {damaged}")
             members = [(m.name, _extracted(tar, m)) for m in files]
     except (tarfile.TarError, OSError, ValueError, EOFError) as exc:
         why = printable(f"{type(exc).__name__}: {exc}")
-        raise ObjectRefused(f"{label} opened under this Archive's key, and what came out is not "
-                            f"a tar carryon can read ({why}). {damaged}") from exc
+        raise ObjectRefused(f"{label} is not a readable tar archive ({why}). {damaged}") from exc
     yield from members
 
 

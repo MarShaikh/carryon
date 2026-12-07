@@ -124,7 +124,7 @@ def test_init_help_names_recover_and_says_it_is_asked_for(capsys):
         cli.build_parser().parse_args(["init", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "--recover" in text
-    assert "recovery key" in text and "asks for it" in text, \
+    assert "recovery key" in text and "prompted interactively" in text, \
         "the help has to say the key is asked for, not passed"
 
 
@@ -230,8 +230,8 @@ def test_a_key_to_another_archive_is_refused(tmp_path, monkeypatch, capsys):
         init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     out = capsys.readouterr().out
-    assert "not the recovery key" in out
-    assert "nothing has been stored" in out.lower()
+    assert "does not open the Archive" in out
+    assert "nothing was stored" in out.lower()
     assert "cancelled" in str(exc.value)
     assert_nothing_stored(home, before)
 
@@ -248,7 +248,7 @@ def test_an_empty_destination_has_nothing_to_recover(tmp_path, monkeypatch):
         init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
-    assert "nothing to recover" in message
+    assert "no Archive found" in message
     assert "`carryon init`" in message, "plain init is the cure for a new Archive"
     assert_nothing_stored(home, before)
 
@@ -303,7 +303,7 @@ def test_a_failed_probe_says_nothing_was_stored_not_a_pairing_code(
         init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
     message = str(exc.value)
-    assert "reachability probe" in message
+    assert "write/read/delete check" in message
     assert "pairing code" not in message
     assert "init --recover" in message
     assert_nothing_stored(home, before)
@@ -466,7 +466,7 @@ def test_a_corrupt_key_is_refused_not_written_over(tmp_path, monkeypatch,
     with pytest.raises(SystemExit) as exc:
         init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"), home)
 
-    assert "is not the hex carryon wrote" in str(exc.value)
+    assert "is corrupt" in str(exc.value)
     assert path.read_text() == "not hex\n"
 
 
@@ -626,7 +626,7 @@ def test_a_blank_key_is_not_called_a_remote_credential(
     assert init_cmd.run(ns(recover=True, dest=spec, machine="machine-b"),
                      home) == 0
     out = capsys.readouterr().out
-    assert "nothing was entered" in out
+    assert "empty input" in out
     assert "remote" not in out.split("recovered as")[0]
 
 
@@ -663,7 +663,7 @@ def test_recover_says_once_per_command_that_state_is_unreadable(
     a_terminal(monkeypatch, key)
 
     assert init_cmd.run(ns(recover=True), home) == 0
-    assert "would not read" in capsys.readouterr().out
+    assert "cannot read" in capsys.readouterr().out
 
 
 # --- the verdict (ADR-0011's 2026-10-19 amendment) ---------------------------
@@ -681,8 +681,7 @@ def test_a_right_key_says_so_before_anything_else(
                      home) == 0
     out = capsys.readouterr().out
 
-    where = destinations.from_spec(spec, home).describe()
-    accepted = f"recovery key accepted: it opened the Archive's Index at {where}."
+    accepted = "recovery key accepted."
     assert accepted in out
     assert out.index(accepted) < out.index("Destination checked")
     assert out.index("Destination checked") < out.index("recovered as")
@@ -700,7 +699,7 @@ def test_accepted_comes_once_after_a_wrong_key(tmp_path, monkeypatch, capsys):
                      home) == 0
     out = capsys.readouterr().out
     assert out.count("recovery key accepted") == 1
-    assert (out.index("not the recovery key")
+    assert (out.index("does not open the Archive")
             < out.index("recovery key accepted"))
 
 

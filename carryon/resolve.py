@@ -29,7 +29,7 @@ from carryon import config, discovery, fs, history, rekey
 from carryon import state as states
 from carryon.commands import common
 from carryon.history import rel_to_home
-from carryon.text import printable
+from carryon.text import counted, printable
 
 
 @dataclass(frozen=True)
@@ -104,12 +104,12 @@ def _plan(path: str, found: discovery.Found, home: Path, seen: states.State) -> 
     filed = stop / rel
     held = fs.read_state_bytes(filed)
     if held is None:
-        raise SystemExit(f"refusing to resolve {_shown(local, home)}: nothing is filed for it "
-                         "under ~/.carryon/conflicts/, so there is no Archive copy to have "
-                         "merged. `carryon resolve` lists what is filed.")
+        raise SystemExit(f"refusing to resolve {_shown(local, home)}: no conflict is filed for "
+                         "it under ~/.carryon/conflicts/. Run `carryon resolve` to list filed "
+                         "conflicts.")
     if isinstance(held, fs.Refused):
-        raise SystemExit(f"refusing to resolve {_shown(local, home)}: the filed copy at "
-                         f"{printable(str(filed))} will not read - {held.why}")
+        raise SystemExit(f"refusing to resolve {_shown(local, home)}: cannot read filed copy "
+                         f"{printable(str(filed))} ({held.why})")
     base = (seen.filed.get(tree.key, {}).get(rel)
             or history.digest(rekey.canonical(rel, held, home)))
     return _Plan(local, filed, stop, tree.key, rel, base)
@@ -136,9 +136,9 @@ def filed_memory(found: discovery.Found, home: Path) -> list[Filed]:
 def _list(found: discovery.Found, home: Path) -> int:
     pending = filed_memory(found, home)
     if not pending:
-        print("Nothing is filed: no per-project memory file is waiting to be resolved.")
+        print("No memory conflicts are filed.")
         return 0
-    print(f"{len(pending)} memory file(s) diverged and are filed. Merge the Archive's copy "
+    print(f"{counted(len(pending), 'memory file')} diverged and filed. Merge the Archive's copy "
           "into each local copy, then run `carryon resolve <path> --apply`:")
     for f in pending:
         local = home / f.tree.project_dir / f.rel
@@ -158,12 +158,11 @@ def run(args: argparse.Namespace, home: Path) -> int:
     seen = states.load(home, cfg.destination)
     plans = _unique(_plan(path, found, home, seen) for path in paths)
     for plan in plans:
-        print(f"  resolve  {_shown(plan.local, home)} - the filed copy becomes its Base, and "
-              f"{printable(str(plan.filed))} is removed")
+        print(f"  resolve  {_shown(plan.local, home)} (removing {printable(str(plan.filed))})")
         if apply:
             _resolve(plan, seen, home)
     print(f"\n{len(plans)} resolved. The next `carryon push --apply` carries the merge."
-          if apply else "\nDry run. Re-run with --apply to resolve.")
+          if apply else "\nDry run - add --apply to resolve")
     return 0
 
 

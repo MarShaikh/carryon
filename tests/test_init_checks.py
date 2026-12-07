@@ -190,7 +190,7 @@ def test_a_destination_that_will_not_delete_says_so(tmp_path, monkeypatch):
     why = archive.reachable(dest)
 
     assert why is not None
-    assert "delete" in why
+    assert "deleting" in why
 
 
 # --- occupancy ---------------------------------------------------------------
@@ -326,7 +326,7 @@ def test_a_join_refused_by_the_probe_says_the_code_was_not_spent(
     with pytest.raises(SystemExit) as exc:
         init_cmd.run(ns(dest=dest_spec, join=code, machine="machine-b"), home_b)
 
-    assert "NOT spent" in str(exc.value)
+    assert "not used" in str(exc.value)
     assert keyring.fetch_master(home=home_b) is None
     dest = DirectoryDestination(tmp_path / "archive")
     assert len(dest.list(archive.PAIR_PREFIX)) == 1, \
@@ -396,7 +396,7 @@ def test_a_git_destination_is_not_probed_and_the_report_says_why(
     assert commit_count(origin) == 0, \
         "init pushed commits to a repository it was only checking"
     assert keyring.fetch_master(home=home) is not None
-    assert "not probed" in out
+    assert "write check skipped" in out
     assert "commit" in out, "the report does not say why there was no probe"
     assert "write, read and delete work" not in out, \
         "the report claims a probe that never ran"

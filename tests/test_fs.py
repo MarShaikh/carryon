@@ -67,7 +67,7 @@ def test_plan_splits_writes_and_force_takes_them_all(home):
 def test_write_owned_refuses_what_is_held_and_writes_what_is_not(home, tmp_path):
     assert fs.write_owned(home / ".claude/settings.json", b"new", home) is None
     assert (home / ".claude/settings.json").read_bytes() == b"new"
-    assert "holds that name" in fs.write_owned(home / ".claude/CLAUDE.md", b"x", home)
+    assert "managed externally" in fs.write_owned(home / ".claude/CLAUDE.md", b"x", home)
     assert (tmp_path / "dotfiles/claude/CLAUDE.md").read_text() == "lives in the repo"
     assert fs.write_owned(home / ".claude/CLAUDE.md", b"x", home, policy="force") is None
     assert (tmp_path / "dotfiles/claude/CLAUDE.md").read_text() == "x"
@@ -113,9 +113,9 @@ def test_state_write_path_refuses_a_link_inside_the_state_directory(tmp_path):
 @pytest.mark.parametrize(("content", "expected"), [
     (None, None),
     (b'{"a": 1}', {"a": 1}),
-    (b"{not json", "not valid UTF-8 JSON"),
-    (b"\xff", "not valid UTF-8 JSON"),
-    (b"[1]", "holds a list"),
+    (b"{not json", "invalid JSON"),
+    (b"\xff", "invalid JSON"),
+    (b"[1]", "expected a JSON object"),
 ])
 def test_read_state_json_is_a_value_none_or_a_reason(tmp_path, content, expected):
     path = tmp_path / "state.json"

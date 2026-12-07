@@ -76,28 +76,19 @@ def _overlay(leg: Leg, machine: str, sealed: Sealed,
     except archive.SetupMissing as exc:
         if entry is not None:
             raise _refuse_partial(
-                f"the encrypted Index records a Setup for '{printable(machine)}' and the Archive "
-                "holds no object for it, so a partial push has nothing to merge onto and would "
-                "drop every item it did not select") from exc
+                f"no stored Setup found for '{printable(machine)}' to merge onto") from exc
         prefix = printable(archive.setup_prefix(machine))
         return sealed.files, [f"  note     {prefix} - nothing to overlay onto ({exc})"]
     except archive.ObjectRefused as exc:
-        raise _refuse_partial(f"the stored Setup could not be read to merge onto ({exc}). "
-                              "Carrying on would drop every item this push did not select"
-                              ) from exc
+        raise _refuse_partial(f"could not read stored Setup to merge onto ({exc})") from exc
     stamped = archive.read_stamp(stored.get(archive.SETUP_STAMP_NAME))
     if stamped is None or stored_setup.stale(stamped["stamp"], entry):
         raise _refuse_partial(
-            f"the Archive's stored Setup for '{printable(machine)}' is not the one the "
-            "encrypted Index records as current. A partial push merges that tree into the one "
-            "it seals, so carrying on would put this machine's key behind an earlier Setup "
-            "served back in its place")
+            f"the stored Setup for '{printable(machine)}' does not match the current Index")
     old = mf.read(stored)
     if isinstance(old, str):
         raise _refuse_partial(
-            f"{old} - in the Archive's stored Setup ({printable(archive.setup_key(machine))}). "
-            "A partial push merges onto it, so carrying on would drop every item this push did "
-            "not select")
+            f"stored Setup for '{printable(machine)}': {old}")
     merged = mf.merged(old, sealed.manifest, pushed)
     kept = {rel: data for rel, data in stored.items()
             if rel not in sealed.binary and _survives(rel, old, sealed.manifest, pushed)}
@@ -161,18 +152,14 @@ def _restored(target: Path, data: bytes, home: Path, pulling: "Pulling",
     try:
         if target.is_file():
             here, why = config.read_carryable(target, home, identities, leaves_machine=False)
-            saved = (f"the file that is there now will not read ({why})" if here is None
+            saved = (f"cannot read existing file ({why})" if here is None
                      else _backed_up(pulling.backups / rel_to_home(target, home), here, home))
             if saved is not None:
-                return (f"{saved}. Nothing was replaced, since the file here could not be backed "
-                        "up first")
+                return f"could not back up existing file ({saved}); left unchanged"
     except OSError as exc:
-        return (f"this machine would not take that write ({fs.why_failed(exc)}) - the stored "
-                "Setup names a path that is something else here")
+        return f"cannot write ({fs.why_failed(exc)})"
     data = rekey.expanded_text(data, home, pulling.maps)
-    why = fs.write_owned(target, data, home, policy="force" if pulling.force else "owned")
-    return None if why is None else (f"{why} - the stored Setup names a path that is "
-                                      "something else here")
+    return fs.write_owned(target, data, home, policy="force" if pulling.force else "owned")
 
 
 def _backed_up(backup: Path, data: bytes, home: Path) -> str | None:
@@ -231,7 +218,7 @@ def _pick(leg: Leg, pulling: Pulling, setups: dict[str, SetupEntry | None],
                       denied=bool(setups))
     if not setups:
         names = ", ".join(printable(m) for m in sorted(leg.index.setups))
-        line = ("Setup: nothing under setups/ that carryon can use" if notes else
+        line = ("Setup: no usable Setup in the Archive" if notes else
                 f"Setup: not restored - the Index records Setup pushes for {names}, but the "
                 "Archive holds none of them. Push the Setup again from a machine with the "
                 "master key." if names else "Setup: none in the Archive")
@@ -240,8 +227,7 @@ def _pick(leg: Leg, pulling: Pulling, setups: dict[str, SetupEntry | None],
     entry = setups.get(source or "")
     if source is None or entry is None:
         return Pulled([stored_setup.no_source(setups, leg.index), *notes], denied=True)
-    notes += [(f"  ignored: a stored Setup named '{printable(m)}' - no master key holder "
-               "pushed it") for m in ignored]
+    notes += [f"  ignored: Setup '{printable(m)}' (not recorded in the Index)" for m in ignored]
     return source, entry
 
 

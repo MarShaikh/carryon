@@ -68,9 +68,8 @@ def parse_pairing_code(code: str) -> PairingCode:
     canon = _canon_code(code)
     if len(canon) != CODE_CHARS or not set(canon) <= set(PAIR_ALPHABET):
         raise SystemExit(
-            f"{code!r} is not a pairing code: {CODE_CHARS} characters shown "
-            f"as {CODE_DISPLAY}, letters and digits only (I, L, O and U never "
-            "appear - a typed I or L reads as 1, a typed O as 0)")
+            f"{code!r} is not a valid pairing code (expected {CODE_CHARS} characters, "
+            f"{CODE_DISPLAY}, excluding I, L, O, U)")
     return PairingCode(canon[:LOCATOR_CHARS], canon[LOCATOR_CHARS:])
 
 
@@ -101,12 +100,8 @@ def dump_payload(master: bytes, created_at: float, index_revision: int) -> bytes
 
 
 _TAMPERED = (
-    "that pairing blob did not open into a pairing payload. Most likely it is a wrong or "
-    "expired code that openssl happened not to reject: a pairing blob carries no authentication "
-    "tag (the joining machine has no key to check one with), so roughly one wrong code in 256 "
-    "gets this far. Failing that, the blob was tampered with or written by something other than "
-    "carryon. It was left in place either way; mint a fresh code with `carryon pair`, and delete "
-    "the old object if it stays broken.")
+    "wrong or expired pairing code, or the pairing data was damaged. Nothing was consumed; "
+    "check the code or run `carryon pair` for a new one.")
 
 
 def read_payload(raw: bytes) -> Payload:

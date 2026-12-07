@@ -91,10 +91,8 @@ def load(home: str | Path, spec: str) -> State:
     where = path(home)
     raw = fs.read_state_json(where)
     if isinstance(raw, fs.Refused):
-        print(f"warning: carryon would not read {where} - {raw.why}. It records there what this "
-              "machine has seen of each Archive, so until the file is repaired or removed carryon "
-              "can't tell a rolled-back or deleted Index, and an edited memory file only travels "
-              "if it adds to the end of the other copy. carryon will not write over it.")
+        print(f"warning: cannot read {where} ({raw.why}); left untouched. Rollback detection "
+              "and three-way memory tracking are disabled until it is fixed or removed.")
         return State(where, spec, unusable=raw.why)
     raw = raw or {}
     mark = _entry(raw, "setup_marks", spec)
@@ -179,10 +177,8 @@ def _merged(out: dict[str, object], state: State) -> str | None:
 def _failed(state: State, why: str) -> bool:
     if not state.failed:
         state.failed = True
-        print(f"warning: could not record what this machine has seen at {state.path} ({why}). "
-              "Until it can, carryon can't tell a rolled-back Index, edited memory files travel "
-              "only when they add to the end of the other copy, and `carryon status` can't say "
-              "whether this Setup is current.")
+        print(f"warning: could not save {state.path} ({why}). Rollback detection, memory "
+              "tracking, and Setup status may be stale until this is fixed.")
     return False
 
 
@@ -195,8 +191,7 @@ def _written(state: State) -> str | None:
     out = fresh or {}
     broken = _merged(out, state)
     if broken is not None:
-        return (f"its {broken!r} entry is not a JSON object, and carryon does not replace what "
-                "it cannot read")
+        return f"field {broken!r} is not a JSON object"
     try:
         return fs.write_state_bytes(
             state.path, (json.dumps(out, indent=2, sort_keys=True) + "\n").encode())

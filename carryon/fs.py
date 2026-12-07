@@ -20,12 +20,11 @@ Policy: TypeAlias = Literal["owned", "force", "new"]
 T = TypeVar("T")
 Kind: TypeAlias = Literal["absent", "dir", "file", "other"]
 
-HARD_LINK_OWNER = "another name for the same file (a hard link)"
-NOT_ORDINARY_OWNER = "something that is not an ordinary file (a socket, a device or a named pipe)"
-WHY_NOT_ORDINARY = ("it is not an ordinary file - a directory, a socket, a device or a named "
-                    "pipe is standing at that name")
-HARD_LINK_AT_STATE = ("another name points at the same file, so writing it would change that "
-                      "file too. Remove the extra name, or move it aside.")
+HARD_LINK_OWNER = "a hard link"
+NOT_ORDINARY_OWNER = "a non-regular file"
+WHY_NOT_ORDINARY = "not a regular file"
+HARD_LINK_AT_STATE = ("file has another hard link; remove or move it aside before carryon writes "
+                      "here")
 _ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR})
 
 
@@ -53,7 +52,7 @@ def kind_of(path: Path, *, follow: bool = True) -> Kind | Refused:
     try:
         info = _stat(path, follow=follow)
     except (OSError, ValueError) as exc:
-        return Refused(f"this machine would not look at it ({why_failed(exc)})")
+        return Refused(f"cannot inspect ({why_failed(exc)})")
     if info is None:
         return "absent"
     if stat.S_ISDIR(info.st_mode):
@@ -99,12 +98,11 @@ def held_by(target: Path, root: Path) -> str | None:
         return str(link.resolve()) if link is not None else _leaf_owner(
             _stat(target, follow=False))
     except (OSError, RuntimeError, ValueError) as exc:
-        return f"this machine will not look at it ({exc})"
+        return f"cannot inspect ({exc})"
 
 
 def refusal(owner: str) -> str:
-    return (f"{printable(owner)} holds that name, and carryon doesn't write through a link "
-            "it doesn't own")
+    return f"managed externally ({printable(owner)}); carryon does not write through it"
 
 
 def plan(
@@ -117,7 +115,7 @@ def plan(
 
 
 def _would_not_take(exc: Exception) -> str:
-    return f"this machine would not take that write ({why_failed(exc)})"
+    return f"cannot write ({why_failed(exc)})"
 
 
 def _chmod_to(mode: int | Path | None) -> int | None:
@@ -186,8 +184,7 @@ def write_state_bytes(path: Path, data: bytes, *, policy: Policy = "owned") -> s
         return None
     if HARD_LINK_OWNER in why:
         return HARD_LINK_AT_STATE
-    return (f"carryon won't write its own state here: {why}. This is usually a symlink - "
-            "remove it, or move it aside.")
+    return (f"cannot write carryon state here ({why}); remove or move any symlink aside")
 
 
 def write_state_file(path: Path, text: str) -> None:
@@ -201,14 +198,12 @@ def state_write_path(home: str | Path, *parts: str, directory: bool = False) -> 
     path = state = state_dir(home)
     for index, part in enumerate(parts):
         if part in ("", ".", "..") or "/" in part or "\x00" in part:
-            return Refused(f"carryon would not make {printable(part)!r} under its own state "
-                           "directory - a component there is one plain name, never a path")
+            return Refused(f"invalid state path component {printable(part)!r}")
         path /= part
         owner = held_by(path, state)
         if owner is not None:
-            return Refused(f"carryon won't write inside its own state directory: "
-                           f"{printable(owner)} holds {printable(str(path))}. Move that link "
-                           "aside, or point ~/.carryon itself somewhere else")
+            return Refused(f"cannot write in ~/.carryon: {printable(str(path))} is managed "
+                           f"externally ({printable(owner)}); move the link aside")
         if index < len(parts) - 1 or directory:
             why = _make_dir(path)
             if why is not None:
@@ -220,9 +215,7 @@ def _make_dir(path: Path) -> Refused | None:
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return Refused(f"carryon would not make {printable(str(path))} ({why_failed(exc)}) - "
-                       "something that is not a directory is standing at that name, and "
-                       "carryon needs a directory there to work in")
+        return Refused(f"cannot create directory {printable(str(path))} ({why_failed(exc)})")
     return None
 
 
@@ -238,7 +231,7 @@ def read_state_bytes(path: Path) -> bytes | Refused | None:
             regular = stat.S_ISREG(os.fstat(handle.fileno()).st_mode)
             return handle.read() if regular else Refused(WHY_NOT_ORDINARY)
     except (OSError, ValueError) as exc:
-        return Refused(f"this machine would not read it ({why_failed(exc)})")
+        return Refused(f"cannot read ({why_failed(exc)})")
 
 
 def read_state_json(path: Path) -> dict[str, object] | Refused | None:
@@ -249,7 +242,7 @@ def read_state_json(path: Path) -> dict[str, object] | Refused | None:
     try:
         loaded: object = json.loads(raw.decode())
     except (ValueError, RecursionError) as exc:
-        return Refused(f"it is not valid UTF-8 JSON ({exc})")
+        return Refused(f"invalid JSON ({exc})")
     if not is_object(loaded):
-        return Refused(f"it holds a {type(loaded).__name__} where carryon writes a JSON object")
+        return Refused("expected a JSON object")
     return loaded

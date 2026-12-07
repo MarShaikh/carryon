@@ -87,7 +87,7 @@ def test_capture_refuses_a_case_variant_of_carryon_state(tmp_path):
         config.user_adapter(cfg, home=home)
     msg = str(exc.value)
     assert ".carryon" in msg.lower()
-    assert "master key" in msg
+    assert "never carries" in msg
 
 
 def test_capture_refuses_a_symlink_that_resolves_into_carryon_state(tmp_path):
@@ -154,7 +154,7 @@ def test_capture_refuses_a_link_one_component_inside_a_handpicked_tree(
         "the master key was published in the Archive's plaintext half"
     assert code != 0, "the push reported success over a refused Setup"
     assert ".mytool/notes.md" in out, "the offending path is not named"
-    assert "carryon's own state" in out
+    assert "~/.carryon" in out
 
 
 def test_capture_refuses_a_link_inside_an_adapter_declared_tree(tmp_path,
@@ -527,7 +527,7 @@ def test_a_linked_directory_into_state_inside_a_captured_tree_is_refused(
     code, out = push_setup(home, tmp_path, capsys)
 
     assert code != 0
-    assert "carryon's own state" in out
+    assert "~/.carryon" in out
 
 
 # --- the same rule about carryon's own writes --------------------------------

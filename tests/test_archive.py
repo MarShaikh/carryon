@@ -287,7 +287,7 @@ def test_a_tampered_object_is_refused_with_an_explanation(dest):
 
     with pytest.raises(SystemExit) as exc:
         archive.get_session(dest, MASTER, UUID, key)
-    assert "authenticate" in str(exc.value)
+    assert "integrity check" in str(exc.value)
 
 
 # --- change detection --------------------------------------------------------

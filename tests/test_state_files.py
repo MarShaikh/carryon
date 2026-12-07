@@ -1,17 +1,8 @@
 """carryon's own state files, read the way it reads everything else.
 
-~/.carryon/config.json, ~/.carryon/state.json and ~/.carryon/master.key were
-the three paths the chokepoint work of the last rounds never reached, and the
-reason they were skipped is written into the code: they are carryon's own
-files rather than a user's, so a bare `Path.read_text()` was thought good
-enough. The third one outlived the fix to the other two on a narrower excuse -
-it holds bare hex rather than a JSON document, so the gate's shape did not fit
-it, and the read allowlist carried that as a written, reasoned entry. An
-allowlist can do one thing a reviewer cannot, which is make an open defect look
-approved; the gate is split into `read_state_bytes` and `read_state_json` now,
-and all three files go through the first. That reasoning is
-the same one the Destination layer had before ADR-0009 - carryon writes them,
-but it does not control what is at that name when it next reads. A synced
+~/.carryon/config.json, ~/.carryon/state.json and ~/.carryon/master.key all go
+through `read_state_bytes` and `read_state_json`. carryon writes these files,
+but it does not control what stands at those paths on the next read: a synced
 folder puts a conflict copy there. A truncated write leaves a partial file. A
 restored backup leaves an older one. A user, or anything running as them, can
 put a directory, a device node or a named pipe at either name.
@@ -224,7 +215,7 @@ def test_a_named_pipe_at_the_state_file_does_not_block_the_gate(configured):
         state = fs.read_state_json(path)
 
     assert isinstance(state, fs.Refused), "a pipe standing at the name read as no file"
-    assert "ordinary file" in state.why
+    assert "regular file" in state.why
 
 
 def test_the_gate_tells_a_missing_file_from_an_unreadable_one(configured):
@@ -522,7 +513,7 @@ def test_a_state_file_that_will_not_read_is_never_written_over(configured,
 
     out = capsys.readouterr().out
     assert "pushed" in out, "the push did not run far enough to raise the mark"
-    assert "carryon will not write over it" in out
+    assert "left untouched" in out
     assert path.read_bytes() == b"\xff\xfe not json"
 
 
@@ -623,5 +614,5 @@ def test_a_table_of_the_wrong_shape_is_not_replaced_and_is_said_once(tmp_path,
 
     assert path.read_bytes() == before
     out = capsys.readouterr().out
-    assert out.count("could not record what this machine has seen") == 1
-    assert "'destinations' entry is not a JSON object" in out
+    assert out.count("could not save") == 1
+    assert "field 'destinations' is not a JSON object" in out

@@ -242,7 +242,7 @@ def test_a_machine_name_with_a_nul_is_skipped_not_fatal(paired, capsys,
 
     out = pull_report(paired.home_b, capsys)
 
-    assert "'nul\\x00name': it holds a character this machine cannot write out" in out, \
+    assert "'nul\\x00name': contains invalid characters" in out, \
         "the name was not refused by name"
     assert "machine-a" in out, "the honest Setup was lost with the bad name"
     assert (paired.home_b / ".claude" / "settings.json").is_file()
@@ -259,7 +259,7 @@ def test_a_machine_name_too_long_to_be_a_directory_is_skipped_not_fatal(
 
     out = pull_report(paired.home_b, capsys)
 
-    assert "that is longer than any filesystem holds" in out, \
+    assert "too long (max 255 bytes)" in out, \
         "the name was not refused by name"
     assert "machine-a" in out
     assert (paired.home_b / ".claude" / "settings.json").is_file()
@@ -405,7 +405,7 @@ def test_a_case_renamed_setup_is_refused_and_a_planted_one_does_not_win(
     assert not landed.exists() or landed.read_text() != EVIL_SETTINGS, \
         "the planted Setup won once the vouched one was renamed"
     assert "MACHINE-A" in out, "the renamed Setup is not named in the report"
-    assert "does not authenticate" in out, \
+    assert "failed integrity check" in out, \
         "the seal's label did not refuse an object served under another name"
 
 

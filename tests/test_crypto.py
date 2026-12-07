@@ -183,7 +183,7 @@ def test_unseal_under_another_label_raises():
     blob = crypto.seal(b"payload" * 100, master, LABEL)
     with pytest.raises(crypto.CryptoError) as exc:
         crypto.unseal(blob, master, OTHER_LABEL)
-    assert "authenticate" in str(exc.value)
+    assert "integrity check" in str(exc.value)
     assert OTHER_LABEL in str(exc.value), \
         "the message names the object that was asked for"
 

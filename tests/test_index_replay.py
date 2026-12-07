@@ -330,7 +330,7 @@ def test_a_partial_push_cannot_relabel_a_replayed_tree(tmp_path, capsys):
     # select from the Archive.
     with pytest.raises(SystemExit) as exc:
         push_cmd.run(ns(apply=True, category="config"), home_a)
-    assert "served back in its place" in str(exc.value)
+    assert "does not match the current Index" in str(exc.value)
     assert not (home_b / ".claude" / "commands" / "deploy.md").exists()
 
     capsys.readouterr()
@@ -395,7 +395,7 @@ def test_an_index_entry_with_no_object_field_is_a_report_line(tmp_path,
 
     assert "History: " in out, "the pull ended before its report"
     assert "2 Index entries couldn't be read" in out
-    assert "it records no 'object'" in out, "the refusal does not name the field"
+    assert "missing required field 'object'" in out, "the refusal does not name the field"
 
 
 def test_an_index_setup_entry_with_a_numeric_time_is_a_report_line(tmp_path,

@@ -69,9 +69,7 @@ def _write_out(out: Path, home: Path, c: setup.Collected) -> int:
     try:
         out.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise SystemExit(f"--out {out}: carryon cannot capture into that ({fs.why_failed(exc)}) "
-                         "- it needs a directory it can make or write in, and something else "
-                         "is standing at that name") from exc
+        raise SystemExit(f"--out {out}: cannot create directory ({fs.why_failed(exc)})") from exc
     written = 0
     for rel, data in _written(c).items():
         source = c.sources.get(rel)
@@ -100,7 +98,7 @@ def run(out: Path, archive: Path | None, home: Path, choice: setup.Choice, *,
     print("\n".join(summary("captured" if apply else "to capture", c, "not encrypted",
                             verbose=choice.verbose)))
     if not apply:
-        print("\nDry run - add --apply to write it")
+        print("\nDry run - add --apply to capture")
         return 0
     print(f"\nWrote {counted(written, 'file')} to {where} - follow its RESTORE.md on the new "
           "machine")

@@ -83,7 +83,7 @@ def test_dry_run_summary(home, tmp_path, capsys):
     assert lines[0] == f"Dry run: would capture into {out_dir}", out
     assert f"Setup: to capture ({NAMES})" in lines, out
     assert "  possible secrets in 1 file, not encrypted:" in lines, out
-    assert lines[-2:] == ["", "Dry run - add --apply to write it"], out
+    assert lines[-2:] == ["", "Dry run - add --apply to capture"], out
     assert "Wrote " not in out and NOT_ENCRYPTED not in out, out
     assert not out_dir.exists()
 

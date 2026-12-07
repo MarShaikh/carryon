@@ -212,7 +212,7 @@ def test_a_dest_that_disagrees_is_refused_and_the_code_survives(
     message = str(exc.value)
     assert "--dest" in message and elsewhere in message and spec in message
     assert str(fs.config_path(home)) in message
-    assert "drop --dest" in message
+    assert "Omit --dest" in message
     assert "Nothing was stored" in message and "code" in message
     assert not reads, "a refusal read the Destination"
     assert_nothing_stored(home, before)
@@ -232,7 +232,7 @@ def test_a_machine_that_disagrees_is_refused_and_the_code_survives(
 
     message = str(exc.value)
     assert "--machine" in message and "other-name" in message
-    assert "laptop-name" in message and "drop --machine" in message
+    assert "laptop-name" in message and "Omit --machine" in message
     assert not reads, "a refusal read the Destination"
     assert_nothing_stored(home, before)
     assert_code_intact(tmp_path, spec, code, home_a)
@@ -412,9 +412,7 @@ def test_init_help_says_a_kept_config_names_the_destination(capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["init", "--help"])
     text = " ".join(capsys.readouterr().out.split())
-    assert "An existing config's Destination and name are used" in text
-    assert "a config that names no Destination" in text, \
-        "a config with no Destination does not answer the question (finding 10)"
+    assert "keeps existing config" in text
 
 
 # --- review round ------------------------------------------------------------
@@ -453,7 +451,7 @@ def test_no_blob_at_a_kept_destination_names_the_config(
         init_cmd.run(ns(join=code), home)
 
     message = str(exc.value)
-    assert "no pairing blob" in message
+    assert "pairing code not found" in message
     assert str(fs.config_path(home)) in message and other in message
 
 
@@ -469,7 +467,7 @@ def test_no_archive_at_a_kept_destination_names_the_config(
         init_cmd.run(ns(join=code), home)
 
     message = str(exc.value)
-    assert "no Archive at" in message
+    assert "no Archive found at" in message
     assert str(fs.config_path(home)) in message
 
 
@@ -498,9 +496,7 @@ def test_a_good_code_says_so_before_anything_else(tmp_path, monkeypatch,
     assert init_cmd.run(ns(join=code, dest=spec, machine="machine-b"), home) == 0
     out = capsys.readouterr().out
 
-    where = destinations.from_spec(spec, home).describe()
-    accepted = ("pairing code accepted: it unwrapped the key the paired "
-                f"machine left at {where}.")
+    accepted = "pairing code accepted."
     assert accepted in out
     assert out.index(accepted) < out.index("Destination checked")
     assert out.index("Destination checked") < out.index("paired as")
@@ -528,5 +524,5 @@ def test_a_code_that_will_not_unwrap_never_says_accepted(
 
     with pytest.raises(SystemExit) as exc:
         init_cmd.run(ns(join=wrong, dest=spec, machine="machine-b"), home)
-    assert "wrong or expired code" in str(exc.value)
+    assert "wrong or expired pairing code" in str(exc.value)
     assert "accepted" not in capsys.readouterr().out

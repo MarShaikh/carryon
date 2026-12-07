@@ -158,8 +158,7 @@ def test_a_setup_refused_says_what_to_do(home, capsys):
     code, out = push(home, capsys, apply=True)
     assert code == 2, out
     assert "Setup: not pushed - carryon won't carry these paths:" in out, out
-    assert ("  ~/.claude/CLAUDE.md: it reads carryon's own state (~/.carryon)"
-            in out), out
+    assert "  ~/.claude/CLAUDE.md: points into ~/.carryon" in out, out
     assert "  Remove the link, or drop the path from `carry`." in out, out
     assert "History: 4 Sessions pushed" in out, out
     assert "ADR-" not in out

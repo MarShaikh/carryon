@@ -53,7 +53,7 @@ def catalogue(dest: Destination, index: archive.Index
     refused: list[tuple[str, str]] = []
     for machine in sorted(machines):
         why = (machine_name_refusal(machine) if machine
-               else "the Archive holds a Setup key with no machine name in it")
+               else "Setup entry has no machine name")
         if why is not None:
             refused.append((machine, why))
         else:
@@ -93,7 +93,7 @@ def freshness(stored: Mapping[str, bytes], source: str, entry: SetupEntry) -> st
     head = f"the stored Setup for machine '{printable(source)}' "
     tail = " Push the Setup again from a machine with the master key."
     if stamped is None:
-        return f"{head}has no freshness stamp, so nothing says it is the current one.{tail}"
+        return f"{head}is missing its stamp, so it cannot be verified as current.{tail}"
     if stale(stamped["stamp"], entry):
         return (f"{head}is an older one (pushed "
                 f"{printable(stamped['pushed_at'] or 'at no recorded time')}) than the Index "
@@ -130,15 +130,13 @@ def _declared(adapters: Mapping[str, Adapter]) -> tuple[set[str], set[str]]:
 def _target(src: str, home: Path, declared: tuple[set[str], set[str]]) -> Path | fs.Refused:
     rel = _relative(src)
     if rel is None:
-        return fs.Refused("src is not a relative path under $HOME - absolute paths and '..' "
-                          "are refused")
+        return fs.Refused("path must be relative to $HOME (no leading '/' or '..')")
     target, posix, (files, trees) = home / rel, rel.as_posix(), declared
-    why = ("src assembles into a path longer than this machine's syscalls take"
+    why = ("path exceeds maximum length"
            if _too_long(target) else
-           "src is carryon's own state - a Setup never writes there"
+           "path points into ~/.carryon"
            if config.lands_in_state(target, home) else
-           "src is not a path any adapter on this machine declares - a Setup fills in the "
-           "paths this machine already carries, it does not name new ones"
+           "path is not declared by any adapter on this machine"
            if posix not in files and not any(posix == t or posix.startswith(t + "/")
                                              for t in trees) else None)
     return target if why is None else fs.Refused(why)
@@ -151,11 +149,9 @@ def _too_long(path: Path) -> bool:
 def _packed(dst: str) -> str | fs.Refused:
     rel = _relative(dst)
     if rel is None:
-        return fs.Refused("dst is not a relative path inside the stored Setup - absolute paths, "
-                          "'..' and names no filesystem can hold are refused")
+        return fs.Refused("archive path is invalid")
     if rel.as_posix() in OWN_FILES:
-        return fs.Refused("dst names one of carryon's own files in the stored Setup, which is "
-                          "bookkeeping about the Setup rather than content any item carries")
+        return fs.Refused("archive path points to carryon metadata")
     return rel.as_posix()
 
 
@@ -169,9 +165,8 @@ def _lands(target: Path, item: mf.Record, dst: str, stored: Mapping[str, bytes],
     members = (sorted(rel for rel in stored if rel.startswith(dst + "/")) if tree
                else [dst] if dst in stored else [])
     if not members:
-        return [], [("", (f"the stored Setup holds no such {'directory' if tree else 'file'} - it "
-                         "was removed from the Destination, or the MANIFEST names one that "
-                         "never existed"))]
+        kind = "directory" if tree else "file"
+        return [], [("", f"missing from the stored Setup (no such {kind})")]
     if not tree:
         return [(target, dst)], []
     writes: list[tuple[Path, str]] = []
@@ -179,12 +174,12 @@ def _lands(target: Path, item: mf.Record, dst: str, stored: Mapping[str, bytes],
     for rel in members:
         sub = _relative(rel[len(dst) + 1:])
         landing = target if sub is None else target / sub
-        why = ("the member's name is not a relative path every filesystem here can hold"
+        why = ("member path is invalid"
                if sub is None else
-               "the member assembles into a path longer than this machine's syscalls take"
+               "member path exceeds maximum length"
                if _too_long(landing) else
-               "the member lands in carryon's own state - a Setup never writes there, --force "
-               "included" if config.lands_in_state(landing, home) else None)
+               "member path points into ~/.carryon"
+               if config.lands_in_state(landing, home) else None)
         if why is None:
             writes.append((landing, rel))
         else:

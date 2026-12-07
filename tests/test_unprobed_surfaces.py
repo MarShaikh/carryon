@@ -1,17 +1,9 @@
-"""Four surfaces six rounds never looked at.
+"""Integration tests for four edge surfaces:
 
-Each round's subject came from the previous round's findings, so anything
-never implicated was never examined. These four were named as such:
-
-  1. The rclone Destination end to end. Every other type has been driven
-     through push, pull and pair against a real backing store; this one had
-     only ever been unit-tested one verb at a time against a fake binary.
-  2. The codex and cursor adapters, which have essentially only been
-     declared - the claude-code one is what every round exercised.
-  3. layout.py and `doctor`, the command a user runs when something is
-     already wrong, walking real agent directories with no guard at all.
-  4. pull's `--map`: user-supplied, rewrites paths inside restored
-     Transcripts, never treated as input.
+  1. The rclone Destination end to end against a fake rclone binary.
+  2. The codex and cursor adapters end to end.
+  3. layout.py and `doctor` under hostile on-disk shapes.
+  4. pull's `--map` path rewriting treated as untrusted input.
 
 No network anywhere. rclone is a fake binary on a prepended PATH that backs a
 whole Archive on a local directory, complete enough to be driven through the
@@ -851,7 +843,7 @@ def test_a_cwdless_rollout_is_named_on_every_leg_and_never_raises(tmp_path,
     assert pull_cmd.run(ns(apply=True), home_b) == 0
     out = capsys.readouterr().out
 
-    assert "without a cwd" in out, out
+    assert "no recorded working directory" in out, out
     for rel in (CODEX_REL, CODEX_REL2):
         assert (home_b / ".codex" / "sessions" / rel).is_file(), \
             "the cwd-less Session took the rest of the pull with it\n" + out
@@ -1433,7 +1425,7 @@ def test_a_detected_remote_with_no_path_is_refused_by_name(tmp_path,
     with pytest.raises(SystemExit) as exc:
         init_cmd.run(ns(dest="rclone:fakeremote:", machine="box-a"), home)
 
-    assert "'carryon'" in str(exc.value), \
+    assert "fakeremote:carryon does not exist" in str(exc.value), \
         "the refusal does not name the bucket that would have been created"
     assert not (tmp_path / "rclone-store" / "carryon").exists()
 

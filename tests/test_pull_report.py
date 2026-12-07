@@ -109,8 +109,8 @@ def test_sync_passes_verbose_to_both_halves(home_b, capsys):
 def test_sync_dry_run_note_is_one_line(home_b, capsys):
     pull_cmd.sync(ns(), home_b)
     out = capsys.readouterr().out
-    assert ("sync dry run: the real pull lands first, so the real push can "
-            "only carry more than the plan below.") in out, out
+    assert ("sync dry run: pull runs first, so the real push may carry "
+            "more than the plan below.") in out, out
     assert "ADR-" not in out
 
 

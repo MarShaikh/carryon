@@ -236,7 +236,7 @@ def test_declining_the_bucket_still_returns_the_spec(tmp_path, monkeypatch,
     assert spec == "rclone:carryon:my-bucket"
     assert calls.created and calls.created[0][1] == "google cloud storage"
     assert calls.made == [], "declining still ran rclone mkdir"
-    assert "probe" in capsys.readouterr().out.lower(), \
+    assert "check that the bucket exists" in capsys.readouterr().out.lower(), \
         "nothing said how an absent bucket will surface"
 
 

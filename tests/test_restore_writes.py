@@ -1,9 +1,8 @@
 """What a restore writes through, deletes through, and crashes on.
 
-The History leg gained ADR-0007's deference last round, asked as
-`fs.held_by` - "is a symlink claiming this path". Everything below is
-the same harm reached without a symlink, or the same rule asked about the
-wrong path, or the walk raising where the whole layer promises a report line:
+The History leg defers to externally owned paths via `fs.held_by` (ADR-0007).
+These tests cover hard links, `--map` target paths, and non-regular files
+where a restore would otherwise write through, delete through, or crash:
 
   identity      a HARD link is a second directory entry for the same inode.
                 classify says 'ours', write_bytes truncates the OTHER name,
@@ -161,7 +160,7 @@ def test_pull_does_not_write_through_a_hard_link(tmp_path, capsys):
 
     assert managed.read_text() == MANAGED, \
         "pull rewrote a file a dotfiles repo owns through a hard link"
-    assert "a link already holds each path" in out
+    assert "externally owned" in out
     assert "journal.jsonl" in out
 
 

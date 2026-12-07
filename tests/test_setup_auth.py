@@ -237,7 +237,7 @@ def test_a_partial_push_is_refused_when_the_indexed_setup_was_deleted(
         push_cmd.run(ns(apply=True, category="config"), paired.home_a)
 
     assert "refusing a partial Setup push" in str(exc.value)
-    assert "records" in str(exc.value)
+    assert "no stored Setup found" in str(exc.value)
     assert not stored_object(paired.dest_root).exists()
 
 

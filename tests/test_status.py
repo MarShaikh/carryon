@@ -309,7 +309,8 @@ def test_status_help_says_it_moves_nothing():
     parser = cli.build_parser()
     sub = next(a for a in parser._actions
                if isinstance(a, argparse._SubParsersAction))
-    assert "moves nothing" in sub.choices["status"].format_help()
+    helptext = " ".join(sub.choices["status"].format_help().split())
+    assert "without downloading objects or changing files" in helptext
 
 
 def test_memory_the_archive_has_never_seen_is_to_push(two, capsys):
@@ -338,7 +339,7 @@ def test_memory_with_no_base_is_to_pull(two, capsys):
     assert memory_line(out).group(1) == "pull", out
 
 
-# --- review round 1: regressions ---------------------------------------------
+# --- regressions -------------------------------------------------------------
 
 
 def test_a_session_pull_filed_is_filed_and_not_also_to_pull(two, capsys):

@@ -754,4 +754,4 @@ def test_a_link_inside_the_conflicts_directory_is_deferred_to(behind, tmp_path,
     out = capsys.readouterr().out
 
     assert list(elsewhere.iterdir()) == [], "the conflicts copy went through a link"
-    assert "a link already holds each path" in out
+    assert "externally owned" in out

@@ -163,8 +163,8 @@ def test_a_mark_that_cannot_be_written_is_a_warning_not_a_raise(
         (home / ".carryon").chmod(0o700)
         state_path.chmod(0o600)
     out = capsys.readouterr().out
-    assert "could not record what this machine has seen" in out
-    assert "whether this Setup is current" in out
+    assert "could not save" in out
+    assert "Setup status may be stale" in out
 
 
 def test_a_push_whose_index_seal_fails_leaves_the_mark_as_it_was(home_a, monkeypatch):

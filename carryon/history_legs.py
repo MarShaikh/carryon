@@ -25,8 +25,7 @@ from carryon.text import counted, printable
 
 KINDS: tuple[Kind, Kind] = ("sessions", "projects")
 NOUNS = {"sessions": ("Session", "Sessions"), "projects": ("project memory", "project memories")}
-UNREADABLE_RECORD = ("this machine can't read the Archive's record for it, so there is nothing "
-                     "to compare against")
+UNREADABLE_RECORD = "Index entry could not be read"
 
 
 @dataclass(frozen=True)
@@ -188,7 +187,7 @@ def _where(entry: entries.HistoryEntry, kind: Kind, key: str,
                 "it stays in the Archive")
     cwd = entry.cwd if kind == "sessions" else key
     if not cwd:
-        return "pushed without a cwd - no local project dir can be derived"
+        return "no recorded working directory"
     return item, cwd
 
 
@@ -329,14 +328,13 @@ def pull_lines(out: Pulled, found: Found, verb: str, backups: Path) -> list[str]
         lines.append(f"  {counted(len(out.replaced), 'memory file')} replaced by another "
                      "machine's edit; this machine's copies are backed up under "
                      f"{printable(str(backups))}")
-    lines += _named("  not written: {n} - a link already holds each path (a History is never "
-                    "written through one, --force included):",
+    lines += _named("  not written: {n} - externally owned (History never writes through links, "
+                    "even with --force):",
                     [f"~/{printable(rel)} ({printable(owner)})" for rel, owner in out.owned],
                     "file")
-    lines += _named("  not written: {n} - something else stands where each lands:",
+    lines += _named("  not written: {n} - cannot write at target:",
                     [f"~/{printable(rel)}: {printable(why)}" for rel, why in out.refused], "file")
-    lines += _named("  {n} couldn't be read, so the Archive's copies under them were compared "
-                    "against nothing:",
+    lines += _named("  unreadable local paths ({n}):",
                     [f"~/{printable(rel)}: {printable(why)}" for rel, why in found.unreadable],
                     "local path")
     return lines

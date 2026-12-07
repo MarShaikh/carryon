@@ -36,9 +36,8 @@ SETUP_STAMP_VERSION: Final = 1
 _LOCATOR_CHARS = frozenset(string.ascii_uppercase + string.digits)
 
 CATALOGUES: Final[tuple[Catalogue, ...]] = ("sessions", "projects", "setups")
-_RESTORE_EARLIER = ("It was sealed under this recovery key, so it was written by a machine "
-                    "that holds it - restore an earlier copy of the Archive, or push from a "
-                    "machine whose Index is intact.")
+_RESTORE_EARLIER = ("Restore an earlier copy of the Archive, or push from a machine whose "
+                    "Index is intact.")
 
 
 ObjectRefused = tars.ObjectRefused
@@ -85,14 +84,12 @@ def key_refusal(catalogue: Catalogue, key: str) -> str | None:
     try:
         _ = key.encode()
     except UnicodeEncodeError:
-        return ("a string this machine cannot encode - it holds an unpaired surrogate, which is "
-                "legal JSON and legal in a Python str and is neither a name nor a label carryon "
-                "can write")
+        return "contains invalid UTF-8 characters"
     if catalogue != "sessions":
         return None
     if not key or key in (".", "..") or "/" in key:
-        return "not a name one directory can be called"
-    return "a name holding a NUL" if "\x00" in key else None
+        return "invalid directory name"
+    return "contains a NUL byte" if "\x00" in key else None
 
 
 def _revision(value: object) -> int:
@@ -115,9 +112,8 @@ def parse_index(raw: bytes) -> Index:
     for name in CATALOGUES:
         entries = loaded.get(name, {})
         if not is_object(entries):
-            raise SystemExit(f"the Archive's Index at {INDEX_KEY} opened, but its '{name}' "
-                             f"catalogue is a {type(entries).__name__} where carryon writes an "
-                             f"object keyed by name. {_RESTORE_EARLIER}")
+            raise SystemExit(f"the Archive's Index at {INDEX_KEY} has a malformed '{name}' "
+                             f"section. {_RESTORE_EARLIER}")
         for key, entry in entries.items():
             typed = typed_entry(name, key_refusal(name, key), entry)
             if isinstance(typed, SetupEntry):
@@ -126,11 +122,8 @@ def parse_index(raw: bytes) -> Index:
                 index.history(name)[key] = typed
             else:
                 refused.append(IndexRefusal(name, key, entry, (
-                    f"{typed}. It was sealed under this recovery key, so a machine that holds it "
-                    "wrote this - nothing was restored or replaced for it, and carryon will not "
-                    "delete a record it could not read. Push again from a machine that still "
-                    "holds what it names to write a fresh entry, or restore an earlier copy of "
-                    "the Archive.")))
+                    f"{typed}. Left untouched; push again from a machine that still has it, or "
+                    "restore an earlier copy of the Archive.")))
     index.refused = tuple(refused)
     return index
 
@@ -141,21 +134,16 @@ def load_index(dest: Destination, master_key: bytes) -> Index:
     if blob is None:
         if dest.list(SESSIONS_PREFIX) or dest.list(PROJECTS_PREFIX):
             raise SystemExit(
-                f"the Archive holds encrypted Session objects but no Index at {INDEX_KEY}. "
-                "Every push that writes a Session writes the Index too, so it has been deleted "
-                "at the Destination; treating this as a fresh Archive would make a pull restore "
-                "nothing while reporting success, and a push re-seal an empty catalogue over "
-                "every stored Session. Restore an earlier copy of the Archive (a git Destination "
-                "keeps one in its history); if the loss was deliberate, delete the Archive's "
-                "carryon/ objects as well and push afresh.")
+                f"the Archive has Session objects but no Index at {INDEX_KEY}. Restore an "
+                "earlier copy of the Archive (a git Destination keeps one in its history), or "
+                "delete the remaining objects under carryon/ to start fresh.")
         return Index()
     try:
         raw = crypto.unseal(blob, master_key, INDEX_LABEL)
     except crypto.CryptoError:
         raise SystemExit(
-            f"could not open the Archive's Index at {INDEX_KEY}: this is the wrong recovery key, "
-            "the Archive was not written by carryon, or what the Destination served is not the "
-            "Index it was given") from None
+            f"could not open the Archive's Index at {INDEX_KEY}: wrong recovery key, or the "
+            "Index is damaged") from None
     return parse_index(raw)
 
 
@@ -166,10 +154,8 @@ def save_index(dest: Destination, master_key: bytes, index: Index) -> None:
         bad = next((k for k in index.keys(name) if key_refusal(name, k) is not None), None)
         if bad is not None:
             raise SystemExit(
-                f"carryon will not seal an Index it could not open again: its '{name}' "
-                f"catalogue is keyed by {printable(bad)}, and that is {key_refusal(name, bad)}. "
-                "Nothing was written, so the Archive's Index is untouched - but this is a bug in "
-                "carryon; please report the name above.")
+                f"internal error: cannot save Index '{name}' entry {printable(bad)} "
+                f"({key_refusal(name, bad)}). Nothing was written; please report this bug.")
         kept = {r.key: r.entry for r in index.refused if r.catalogue == name}
         entries = index.setups if name == "setups" else index.history(name)
         payload[name] = {**kept, **{k: entry_json(e) for k, e in entries.items()}}
@@ -194,20 +180,19 @@ def reachable(dest: Destination) -> str | None:
     try:
         dest.write(key, payload)
     except (OSError, SystemExit) as exc:
-        return f"the probe's write did not land - {exc}"
+        return f"write failed: {exc}"
     try:
         served = dest.read(key)
     except (OSError, SystemExit) as exc:
-        served, why = None, f"the probe was written and the read back failed - {exc}"
+        served, why = None, f"read-back failed: {exc}"
     else:
         why = None if served == payload else (
-            "the probe was written and the read back served "
-            + ("nothing at all" if served is None else "something other than what went up"))
+            "read-back returned nothing" if served is None
+            else "read-back did not match what was written")
     if _try_delete(dest, key):
         return why
-    return (f"{why or 'the probe was written and read back'}, and the delete of "
-            f"{printable(key)} did not go through - that object is still in the Archive and "
-            "carryon cannot remove it")
+    return (f"{why or 'write and read-back succeeded'}, and deleting {printable(key)} failed "
+            "- remove it manually")
 
 
 def _try_delete(dest: Destination, key: str) -> bool:
@@ -288,24 +273,22 @@ def _get(dest: Destination, master_key: bytes, object_key: object, label: str) -
         key = None
     if key is None:
         raise ObjectRefused(
-            f"the Index names {object_key!r} as the object holding {label!r}, and that is not a "
-            "key any Archive can hold. Nothing was read for it; push again from a machine that "
-            "holds the master key to write a fresh Index.")
+            f"invalid object key {object_key!r} for {label!r} in the Index; push again from a "
+            "paired machine to repair it")
     try:
         blob = dest.read(key)
     except SystemExit as exc:
-        raise ObjectRefused(f"the Destination failed while serving {key}: {exc} Nothing was "
-                            "read for it; try again once the Destination is reachable.") from exc
+        raise ObjectRefused(f"could not read {key} from Destination ({exc}); try again once "
+                            "it is reachable") from exc
     if blob is None:
         raise ObjectRefused(
-            f"the Index refers to {key} but the Archive does not hold it - if the Destination "
-            "is a synced folder it may still be syncing; try again once it settles")
+            f"{key} is missing from the Archive (a synced folder may still be syncing)")
     try:
         return crypto.unseal(blob, master_key, label)
     except crypto.CryptoError as exc:
         raise ObjectRefused(
-            f"{key} failed its integrity check ({exc}). The key is right, so it was changed or "
-            "damaged at the Destination; nothing was restored from it.") from exc
+            f"{key}: {exc}; it may be damaged at the Destination"
+        ) from exc
 
 
 # --- Setups ------------------------------------------------------------------------------------
@@ -325,16 +308,14 @@ def get_setup(dest: Destination, master_key: bytes, machine: str) -> dict[str, b
     except (ValueError, OSError, SystemExit) as exc:
         if isinstance(exc, ObjectRefused):
             raise
-        raise ObjectRefused(f"the Destination failed while serving the Setup for {named}: "
-                            f"{exc}") from exc
+        raise ObjectRefused(f"could not read Setup for {named} from Destination ({exc})") from exc
     if blob is None:
-        raise SetupMissing(f"the Archive holds no Setup for {named}")
+        raise SetupMissing(f"no Setup stored for {named}")
     try:
         tar_bytes = crypto.unseal(blob, master_key, setup_label(machine))
     except crypto.CryptoError as exc:
-        raise ObjectRefused(f"the stored Setup for {named} failed its integrity check ({exc}). "
-                            "The key is right, so it was changed or damaged at the Destination; "
-                            "nothing was restored from it.") from exc
+        raise ObjectRefused(f"stored Setup for {named}: {exc}; "
+                            "it may be damaged at the Destination") from exc
     return {PurePosixPath(name).as_posix(): data
             for name, data in tars.tar_members(tar_bytes, what=setup_key(machine))}
 

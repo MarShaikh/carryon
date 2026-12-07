@@ -358,7 +358,7 @@ def test_an_index_entry_that_is_not_an_object_is_refused_by_name(tmp_path):
     index = archive.load_index(dest, master)
 
     assert [r.key for r in index.refused] == [UUID_A]
-    assert "list" in index.refused[0].why, \
+    assert "expected a JSON object" in index.refused[0].why, \
         "the refusal does not say what was wrong with the entry"
     assert list(index.sessions) == [sound], \
         "the entry beside the damaged one went with it"

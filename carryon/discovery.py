@@ -122,7 +122,7 @@ class _Walk:
             info = path.stat()
         except (OSError, ValueError) as exc:
             if getattr(exc, "errno", None) not in _NOTHING_THERE:
-                self.unreadable.add((rel, f"this machine would not look at it ({_why(exc)})"))
+                self.unreadable.add((rel, f"cannot inspect ({_why(exc)})"))
             return ""
         if stat.S_ISDIR(info.st_mode):
             return "dir"
@@ -132,7 +132,7 @@ class _Walk:
         try:
             return sorted(path.iterdir())
         except OSError as exc:
-            self.unreadable.add((rel, f"this machine would not list it ({_why(exc)})"))
+            self.unreadable.add((rel, f"cannot list directory ({_why(exc)})"))
             return []
 
     def carried(self, path: Path) -> bool:
@@ -165,7 +165,7 @@ class _Walk:
         try:
             paths = sorted(root.rglob("*"))
         except OSError as exc:
-            self.unreadable.add((rel, f"this machine would not list it ({_why(exc)})"))
+            self.unreadable.add((rel, f"cannot list directory ({_why(exc)})"))
             return []
         return [p.relative_to(root).as_posix() for p in paths
                 if self.entry(p, f"{rel}/{p.relative_to(root).as_posix()}") == "file"
@@ -174,7 +174,7 @@ class _Walk:
     def cwd_of(self, path: Path, rel: str) -> str | None:
         cwd = recorded_cwd(path)
         if isinstance(cwd, OSError):
-            self.unreadable.add((rel, f"this machine would not read it ({_why(cwd)})"))
+            self.unreadable.add((rel, f"cannot read ({_why(cwd)})"))
             cwd = None
         if cwd is None:
             self.missing.append(rel)
@@ -236,7 +236,7 @@ def _codex_rollouts(walk: _Walk, agent: str, src: str) -> None:
     try:
         found = sorted(root.rglob("rollout-*" + _TRANSCRIPT))
     except OSError as exc:
-        walk.unreadable.add((src, f"this machine would not list it ({_why(exc)})"))
+        walk.unreadable.add((src, f"cannot list directory ({_why(exc)})"))
         return
     for path in found:
         rel = path.relative_to(root).as_posix()
@@ -257,9 +257,9 @@ def _unnamable(tree: Tree) -> tuple[str, str] | None:
         return None
     if tree.kind == "sessions":
         return (f"{tree.project_dir}/{tree.main}",
-                f"its name in the Archive would be {tree.key!r}, and that is {why}")
+                f"invalid Archive key {tree.key!r} ({why})")
     return (tree.project_dir,
-            f"the project it belongs to would be keyed by {tree.cwd!r}, and that is {why}")
+            f"invalid project path {tree.cwd!r} ({why})")
 
 
 def discover(home: Path, adapters: Iterable[Adapter]) -> Found:
