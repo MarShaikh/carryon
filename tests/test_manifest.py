@@ -163,3 +163,12 @@ def test_an_empty_setup_stamp_vouches_for_nothing():
                                        entries.SetupEntry("p", ""))
     assert not authentication._stale_stamp({"pushed_at": "p", "stamp": "s"},
                                            entries.SetupEntry("p", "s"))
+
+
+@pytest.mark.parametrize("stored,indexed,stale", [
+    ("é", "s", True), ("s", "\udc80", True), ("é\udc80", "é\udc80", False)])
+def test_a_stamp_that_is_not_ascii_is_compared_not_raised_on(stored, indexed, stale):
+    """Both stamps are read from the Archive, and any JSON string reads: compare_digest raises
+    TypeError on a str that is not ASCII, which would end a pull with a traceback."""
+    assert authentication._stale_stamp({"pushed_at": "p", "stamp": stored},
+                                       entries.SetupEntry("p", indexed)) is stale

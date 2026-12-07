@@ -45,7 +45,12 @@ def _stale_stamp(stamped, entry) -> bool:
     An empty stamp matches nothing: carryon never writes one, and two of them agreeing
     would vouch for a Setup no push stamped."""
     return (entry is None or not entry.stamp
-            or not hmac.compare_digest(stamped["stamp"], entry.stamp))
+            or not hmac.compare_digest(_bytes(stamped["stamp"]), _bytes(entry.stamp)))
+
+
+def _bytes(stamp: str) -> bytes:
+    """compare_digest raises on a str that is not ASCII, and a stamp is read from the Archive."""
+    return stamp.encode("utf-8", "surrogatepass")
 
 
 def stamped_or_none(staging):
