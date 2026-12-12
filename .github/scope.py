@@ -20,6 +20,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".github/gate.py", frozenset({"gate"})),
     (".github/interop.py", frozenset({"interop"})),
     ("docs/*", frozenset()),
+    (".claude/*", frozenset()),
     ("*.md", frozenset()),
     ("LICENSE", frozenset()),
 )

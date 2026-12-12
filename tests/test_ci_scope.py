@@ -32,6 +32,10 @@ def test_a_docs_only_change_runs_nothing():
     assert scope(["README.md", "docs/adr/0019-x.md", "CONTEXT.md", "LICENSE"]) == NOTHING
 
 
+def test_agent_settings_run_nothing():
+    assert scope([".claude/settings.json"]) == NOTHING
+
+
 def test_a_tests_only_change_runs_the_suite_alone():
     assert scope(["tests/test_fs.py"]) == {"gate": False, "suite": True, "interop": False}
 
